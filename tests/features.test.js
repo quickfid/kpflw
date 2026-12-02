@@ -295,6 +295,39 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('ocr: photo is recognised, text lands in the field and parses into rows', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    assert.ok(!a.hidden('#pdf-overlay'));
+    // симуляция main-процесса: pickImage → файл, ocrImage → текст счёта
+    a.win.kp = {
+      pickImage: async () => ({ canceled: false, filePath: '/tmp/scan.jpg' }),
+      ocrImage: async () => ({ canceled: false, text: 'Поставщик: ООО «ВентКомплект» ИНН 7810000000\n1 Воздуховод круглый Ø315 12 шт. 980,00 11 760,00\n2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00', confidence: 91 }),
+    };
+    a.click('#pdf-ocr');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.val('#pdf-text').includes('Воздуховод круглый'), 'OCR text lands in #pdf-text: ' + a.val('#pdf-text'));
+    assert.ok(a.text('#pdf-info').includes('Изображение'), 'info shows source file');
+    // разбор выполнен автоматически
+    assert.ok(!a.hidden('#pdf-result'), 'parse ran after OCR');
+    assert.strictEqual(a.$$('#pdf-table tbody tr').length, 2);
+    assert.strictEqual(a.val('#pdf-supplier'), 'ООО «ВентКомплект»');
+    a.click('#pdf-add');
+    assert.ok(a.hidden('#pdf-overlay'));
+    assert.ok(a.$$('#invoices input[data-f="name"]').some(el => el.value.includes('Воздуховод')), 'rows added to invoice');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('ocr: canceled image dialog changes nothing', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    a.win.kp = { pickImage: async () => ({ canceled: true }) };
+    a.click('#pdf-ocr');
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(a.val('#pdf-text'), '', 'no text on cancel');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   await t('registry: generated KP is recorded, searchable, reopenable and deletable', async () => {
     const a = await boot();
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (0)');

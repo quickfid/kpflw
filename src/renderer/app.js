@@ -438,6 +438,35 @@
       runPdfParse();
     }
   }
+  /* Распознать фото/скан счёта через Tesseract.js (локально, без интернета).
+     Результат ложится в поле #pdf-text, затем обычный разбор строк. */
+  async function pickImageForOcr() {
+    if (!window.kp || !window.kp.pickImage || !window.kp.ocrImage) {
+      toast('Распознавание фото доступно только в приложении');
+      return;
+    }
+    const picked = await window.kp.pickImage();
+    if (!picked || picked.canceled) return;
+    toast('Распознаю изображение…');
+    const res = await window.kp.ocrImage(picked.filePath);
+    if (res && res.error) { toast('Ошибка распознавания: ' + res.error); return; }
+    const text = (res && res.text) || '';
+    $('#pdf-text').value = text;
+    $('#pdf-info').textContent = 'Изображение: ' + picked.filePath +
+      (res && res.confidence != null ? ' · уверенность ' + Math.round(res.confidence) + '%' : '');
+    if (!text.trim()) {
+      $('#pdf-warn').textContent = 'Текст на изображении не распознан. Снимите фото чётко, при необходимости увеличьте разборчивость и попробуйте ещё раз.';
+    } else {
+      $('#pdf-warn').textContent = '';
+      runPdfParse();
+      // runPdfParse перезаписывает #pdf-info — добавляем источник к результату
+      const srcInfo = 'Изображение: ' + picked.filePath +
+        (res && res.confidence != null ? ' · уверенность ' + Math.round(res.confidence) + '%' : '');
+      $('#pdf-info').textContent = (($('#pdf-info').textContent || '') + ' · ' + srcInfo).trim();
+      toast('Текст распознан, проверяйте строки');
+    }
+  }
+
   async function pickExcelFile(invId) {
     if (!window.kp || !window.kp.pickFile) {
       toast('Загрузка из файла доступна только в приложении');
@@ -1441,6 +1470,7 @@
   $('#pdf-cancel').addEventListener('click', closePdf);
   bindPdfMarkup();
   $('#pdf-pick').addEventListener('click', pickPdfFile);
+  $('#pdf-ocr').addEventListener('click', pickImageForOcr);
   $('#pdf-parse').addEventListener('click', runPdfParse);
   $('#pdf-add').addEventListener('click', addPdfRows);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });

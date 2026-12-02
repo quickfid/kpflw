@@ -381,6 +381,34 @@ function crc32(buf) {
   return (~c) >>> 0;
 }
 
+/* ---------- Выбор изображения для распознавания ---------- */
+ipcMain.handle('pick-image', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Фото или скан счёта для распознавания',
+    properties: ['openFile'],
+    filters: [{
+      name: 'Изображения',
+      extensions: ['png', 'jpg', 'jpeg', 'bmp', 'tif', 'tiff', 'webp'],
+    }, { name: 'Любой файл', extensions: ['*'] }],
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  return { canceled: false, filePath: filePaths[0] };
+});
+
+/* ---------- Распознавание текста на изображениях (OCR) ---------- */
+/* Фото/скан счёта → текст → затем parseInvoiceText. Работает локально,
+   без интернета, через Tesseract.js (ядро и языки в assets/ocr). */
+ipcMain.handle('ocr-image', async (e, filePath) => {
+  try {
+    const raw = fs.readFileSync(filePath);
+    const { recognizeImage } = require('./ocr.js');
+    const result = await recognizeImage(raw, 'image');
+    return { canceled: false, text: result.text, confidence: result.confidence };
+  } catch (err) {
+    return { canceled: false, text: '', confidence: 0, error: err.message };
+  }
+});
+
 /* =====================================================================
    Чтение XLSX (Excel): распаковка zip + разбор XML.
    Без сторонних зависимостей. Возвращает массив рядов, каждый ряд —

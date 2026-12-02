@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('kp', {
   saveFile: (filename, content) => ipcRenderer.invoke('save-file', filename, content),
   pickPdf: () => ipcRenderer.invoke('pick-pdf'),
   pickFile: (kind) => ipcRenderer.invoke('pick-file', kind),
+  pickImage: () => ipcRenderer.invoke('pick-image'),
+  ocrImage: (filePath) => ipcRenderer.invoke('ocr-image', filePath),
   printToPdf: (html, suggestedName) => ipcRenderer.invoke('print-to-pdf', html, suggestedName),
   copy: (text, done) => ipcRenderer.invoke('copy-text', text).then((ok) => { if (done) done(); }, () => { if (done) done(); }),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
