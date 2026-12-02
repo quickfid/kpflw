@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Тег релиза для публикации .exe (оставьте пустым, чтобы только артефакт)'
+        required: false
+        default: ''
   release:
     types: [published]
 
@@ -39,9 +44,10 @@ jobs:
           path: dist/*.exe
 
       - name: Публикация в Release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.event.inputs.release_tag != '')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || github.event.inputs.release_tag }}
           files: dist/*.exe
           generate_release_notes: true
         env:
