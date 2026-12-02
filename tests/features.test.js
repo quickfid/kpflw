@@ -523,6 +523,27 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('dedup: same name + same price is a duplicate even if quantity differs', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    a.click('.invoice [data-act="inv-pdf"]');
+    // одна позиция: наименование, кол-во 5, цена 1000, сумма 5000
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1);
+    // добавим через Excel строку с тем же наименованием и ценой, но другим кол-во
+    const name0 = a.$('input[data-f="name"]').value;
+    const xlsxRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
+      ['1', name0, '3', 'шт.', '1000,00', '3000,00']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/t.xlsx', kind: 'xlsx', rows: xlsxRows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    // дубликат по цене пропущен — строк осталась одна
+    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1, 'dedup by name+price');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   await t('sum check: qty×price mismatch vs invoice sum shows a warning in the row', async () => {
     const a = await boot();
     a.click('#btn-clear');

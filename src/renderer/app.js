@@ -630,14 +630,15 @@
   /* ---------- Счета ---------- */
   function isBlankRow(r) { return !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
 
-  // Дедупликация: пропускает строку, которая совпадает по наименованию + кол-во + цена
+  // Дедупликация: пропускает строку, у которой совпадает наименование и цена
   // уже существующей строки в этом счёте (ошибка-дубликат при двойном добавлении).
+  // Кол-во не учитывается — если цена одна, строка считается дубликатом.
   function dedupRows(existing, incoming) {
-    const seen = new Set(existing.map(r => (r.name || '').trim().toLowerCase() + '|' + parseNum(r.qty) + '|' + parseNum(r.price)));
+    const seen = new Set(existing.map(r => (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price)));
     const fresh = [];
     let dup = 0;
     for (const r of incoming) {
-      const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.qty) + '|' + parseNum(r.price);
+      const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price);
       if (seen.has(key)) { dup += 1; continue; }
       seen.add(key);
       fresh.push(r);
