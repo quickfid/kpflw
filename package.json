@@ -1,0 +1,52 @@
+{
+  "name": "kpflw",
+  "productName": "Помощник по КП",
+  "version": "1.0.0",
+  "description": "Помощник по коммерческим предложениям: расчёт, шаблоны условий, реестр, разбор счётов — портативное приложение",
+  "main": "src/main.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "KP_DEV=1 electron .",
+    "portable": "electron-builder --win portable",
+    "test": "node tests/run.js"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0",
+    "jsdom": "24.1.3"
+  },
+  "build": {
+    "appId": "com.kpflw.assistant",
+    "productName": "Помощник по КП",
+    "copyright": "Copyright © 2026",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/main.js",
+      "src/preload.js",
+      "src/renderer/index.html",
+      "src/renderer/core.js",
+      "src/renderer/doc-css.js",
+      "src/renderer/app.js",
+      "src/renderer/styles.css",
+      "src/renderer/doc.css",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "КП-Помощник-${version}-portable.exe"
+    }
+  }
+}

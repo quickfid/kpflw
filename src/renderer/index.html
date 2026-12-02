@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Помощник по КП</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="doc.css" id="doc-css-link">
+</head>
+<body>
+
+<header class="topbar no-print">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark">КП</span>
+      <div>
+        <div class="brand-title">Помощник по КП</div>
+        <div class="brand-sub">Работает офлайн в одном файле · данные никуда не отправляются</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn" id="btn-example" title="Заполнить демонстрационными данными">Пример</button>
+      <button class="btn" id="btn-registry" title="История сформированных КП">Реестр КП</button>
+      <button class="btn" id="btn-settings" title="Наценки, порог, НДС">Настройки</button>
+      <button class="btn" id="btn-open" title="Загрузить ранее сохранённый черновик (JSON)">Открыть черновик</button>
+      <button class="btn" id="btn-save" title="Сохранить черновик в файл (JSON)">Сохранить черновик</button>
+      <button class="btn" id="btn-new" title="Следующий номер, чистая форма">Новое КП</button>
+      <input type="file" id="file-open" accept=".json,application/json" hidden>
+    </div>
+  </div>
+</header>
+
+<main class="wrap no-print" id="editor">
+  <p class="lead">Заполните покупателя и условия, добавьте позиции из счетов поставщиков и нажмите «Сформировать КП». Пока обязательные поля не заполнены, расчёт не выполняется.</p>
+
+  <section class="card" id="sec-buyer">
+    <h2><span class="step">1</span> КП и покупатель <span class="tag req">обязательно</span></h2>
+    <div class="grid">
+      <div class="field col-3">
+        <label for="number">Номер КП</label>
+        <input id="number" type="text" inputmode="numeric">
+      </div>
+      <div class="field col-3">
+        <label for="date">Дата</label>
+        <input id="date" type="date">
+      </div>
+      <div class="field col-12">
+        <label for="buyer">Покупатель (название или реквизиты)</label>
+        <textarea id="buyer" rows="3" placeholder="ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="sec-templates">
+    <h2>Шаблоны условий <span class="tag opt">необязательно</span></h2>
+    <div class="grid">
+      <div class="field col-6">
+        <label for="tpl-select">Готовый шаблон</label>
+        <div class="inline">
+          <select id="tpl-select"></select>
+          <button class="btn" id="tpl-apply" type="button">Применить</button>
+          <button class="btn danger" id="tpl-delete" type="button">Удалить</button>
+        </div>
+      </div>
+      <div class="field col-6">
+        <label for="tpl-name">Сохранить текущие условия как шаблон</label>
+        <div class="inline">
+          <input id="tpl-name" type="text" placeholder="Название шаблона">
+          <button class="btn" id="tpl-save" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="sec-delivery">
+    <h2><span class="step">2</span> Условия поставки <span class="tag req">обязательно</span></h2>
+    <div class="grid">
+      <div class="field col-3">
+        <span class="lbl">Доставка включена?</span>
+        <div class="radios" id="delivery-included">
+          <label><input type="radio" name="delivery-included" value="yes"> Да</label>
+          <label><input type="radio" name="delivery-included" value="no"> Нет</label>
+        </div>
+      </div>
+      <div class="field col-3" id="f-delivery-cost">
+        <label for="delivery-cost">Стоимость доставки</label>
+        <input id="delivery-cost" type="text" placeholder="5 000,00 или «бесплатно»">
+      </div>
+      <div class="field col-6" id="f-delivery-where">
+        <label for="delivery-where">Куда</label>
+        <input id="delivery-where" type="text" placeholder="г. Москва, ул. Ленина, д. 1">
+      </div>
+      <div class="field col-12">
+        <label for="delivery-term">Срок поставки</label>
+        <input id="delivery-term" type="text" placeholder="10 рабочих дней с момента оплаты">
+      </div>
+    </div>
+    <label class="check" id="f-delivery-line">
+      <input type="checkbox" id="delivery-line">
+      Показать доставку отдельной строкой в таблице (войдёт в «Итого с НДС» и в порог наценки)
+    </label>
+  </section>
+
+  <section class="card" id="sec-payment">
+    <h2><span class="step">3</span> Условия оплаты <span class="tag req">обязательно</span></h2>
+    <div class="grid">
+      <div class="field col-4">
+        <label for="payment-type">Тип оплаты</label>
+        <select id="payment-type">
+          <option value="">— выберите —</option>
+          <option value="prepay">Предоплата</option>
+          <option value="postpay">По факту</option>
+          <option value="partial">Частичная</option>
+        </select>
+      </div>
+      <div class="field col-4" id="f-payment-percent">
+        <label for="payment-percent">Предоплата, %</label>
+        <input id="payment-percent" type="text" inputmode="decimal" placeholder="100">
+      </div>
+      <div class="field col-4" id="f-payment-term">
+        <label for="payment-term">Срок оплаты</label>
+        <input id="payment-term" type="text" placeholder="в течение 5 рабочих дней с даты выставления счёта">
+      </div>
+      <div class="field col-12" id="f-payment-rest">
+        <label for="payment-rest">Остаток оплаты (для частичной)</label>
+        <input id="payment-rest" type="text" placeholder="по факту поставки в течение 5 рабочих дней">
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="sec-invoices">
+    <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
+    <datalist id="supplier-list"></datalist>
+    <div id="invoices"></div>
+  </section>
+
+  <section class="card" id="sec-extra">
+    <h2>Дополнительные условия <span class="tag opt">необязательно</span></h2>
+    <textarea id="extra" rows="2" placeholder="Например: срок действия предложения — 10 дней. Каждая строка будет отдельным пунктом в блоке условий."></textarea>
+  </section>
+
+  <details class="card" id="sec-supplier">
+    <summary>Поставщик, банк и подписанты — по умолчанию</summary>
+    <div class="grid" style="margin-bottom: 12px">
+      <div class="field col-6">
+        <label for="profile-select">Профиль «от кого»</label>
+        <div class="inline">
+          <select id="profile-select"></select>
+          <button class="btn" id="profile-apply" type="button">Загрузить</button>
+          <button class="btn danger" id="profile-delete" type="button">Удалить</button>
+        </div>
+      </div>
+      <div class="field col-6">
+        <label for="profile-name">Сохранить текущие реквизиты как профиль</label>
+        <div class="inline">
+          <input id="profile-name" type="text" placeholder="Название профиля">
+          <button class="btn" id="profile-save" type="button">Сохранить</button>
+        </div>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="field col-6"><label for="sup-name">Наименование поставщика</label><input id="sup-name" type="text"></div>
+      <div class="field col-3"><label for="sup-inn">ИНН</label><input id="sup-inn" type="text"></div>
+      <div class="field col-3"><label for="sup-kpp">КПП</label><input id="sup-kpp" type="text"></div>
+      <div class="field col-6"><label for="sup-address">Адрес</label><input id="sup-address" type="text"></div>
+      <div class="field col-6"><label for="sup-phone">Телефоны</label><input id="sup-phone" type="text"></div>
+      <div class="field col-6"><label for="sup-bank">Банк получателя</label><input id="sup-bank" type="text"></div>
+      <div class="field col-6"><label for="sup-bik">БИК</label><input id="sup-bik" type="text"></div>
+      <div class="field col-3"><label for="sup-ks">к/с</label><input id="sup-ks" type="text"></div>
+      <div class="field col-3"><label for="sup-rs">р/с</label><input id="sup-rs" type="text"></div>
+      <div class="field col-4"><label for="sign-director">Руководитель</label><input id="sign-director" type="text"></div>
+      <div class="field col-4"><label for="sign-accountant">Бухгалтер</label><input id="sign-accountant" type="text"></div>
+      <div class="field col-4"><label for="sign-manager">Менеджер</label><input id="sign-manager" type="text"></div>
+    </div>
+    <p class="hint"><button class="btn" id="btn-reset-supplier" type="button">Вернуть реквизиты по умолчанию</button></p>
+  </details>
+
+  <div class="generate-bar">
+    <div id="errors" class="errors" hidden></div>
+    <button class="btn primary big" id="btn-generate" type="button">Сформировать КП</button>
+    <button class="btn" id="btn-clear" type="button" title="Убрать все счета, остальное оставить">Очистить счета</button>
+    <span class="hint" id="autosave-note"></span>
+  </div>
+</main>
+
+<section class="preview no-print" id="preview" hidden>
+  <div class="preview-toolbar">
+    <button class="btn" id="btn-print" type="button" title="Нативный диалог печати">Печать</button>
+    <button class="btn primary" id="btn-pdf" type="button" title="Сохранить готовое КП как PDF-файл">Сохранить в PDF</button>
+    <button class="btn" id="btn-download" type="button" title="Сохранить готовое КП отдельным HTML-файлом">Скачать КП (HTML)</button>
+    <button class="btn" id="btn-csv" type="button" title="Таблица позиций для Excel">Скачать позиции (CSV)</button>
+    <button class="btn" id="btn-copy-check" type="button">Скопировать проверку</button>
+    <span class="spacer"></span>
+    <button class="btn" id="btn-next" type="button" title="Следующий номер, чистая форма">Новое КП →</button>
+  </div>
+  <div id="stale" class="stale" hidden>Данные изменились после расчёта. Нажмите «Сформировать КП», чтобы пересчитать документ.</div>
+  <div class="card checks" id="checks"></div>
+</section>
+
+<div class="doc-wrap" id="doc-wrap" hidden>
+  <div class="page" id="doc"></div>
+</div>
+
+<div class="overlay no-print" id="paste-overlay" hidden>
+  <div class="modal">
+    <h3>Вставка позиций из Excel</h3>
+    <p class="hint">Скопируйте в Excel столбцы «Наименование», «Кол-во», «Ед. изм.», «Цена» и вставьте сюда (Ctrl+V). Столбцы распознаются и по заголовкам, и по порядку; столбец «Ед. изм.» можно пропустить.</p>
+    <textarea id="paste-text" placeholder="Воздуховод круглый Ø315 L=1000&#9;12&#9;шт.&#9;980,00&#10;Отвод круглый Ø315 90°&#9;6&#9;шт.&#9;620,00"></textarea>
+    <div class="modal-actions">
+      <span class="hint" id="paste-info"></span>
+      <button class="btn" id="paste-cancel" type="button">Отмена</button>
+      <button class="btn primary" id="paste-ok" type="button">Добавить позиции</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay no-print" id="settings-overlay" hidden>
+  <div class="modal">
+    <h3>Настройки расчёта</h3>
+    <p class="hint">По умолчанию: наценка 15%, при итоге меньше 150 000 ₽ — 20%, НДС 22%. «Компания Приоритет» всегда без наценки.</p>
+    <div class="grid">
+      <div class="field col-3"><label for="rule-markup">Наценка, %</label><input id="rule-markup" type="text" inputmode="decimal"></div>
+      <div class="field col-3"><label for="rule-markup-alt">Наценка при пересчёте, %</label><input id="rule-markup-alt" type="text" inputmode="decimal"></div>
+      <div class="field col-3"><label for="rule-threshold">Порог, ₽</label><input id="rule-threshold" type="text" inputmode="decimal"></div>
+      <div class="field col-3"><label for="rule-vat">НДС, %</label><input id="rule-vat" type="text" inputmode="decimal"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="settings-reset" type="button">По умолчанию</button>
+      <button class="btn" id="settings-cancel" type="button">Отмена</button>
+      <button class="btn primary" id="settings-ok" type="button">Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay no-print" id="registry-overlay" hidden>
+  <div class="modal wide">
+    <h3>Реестр КП</h3>
+    <div class="inline" style="margin-bottom: 10px">
+      <input id="registry-search" type="text" placeholder="Поиск по номеру, покупателю, поставщику">
+      <button class="btn" id="registry-csv" type="button">Скачать CSV</button>
+      <button class="btn" id="registry-sheet" type="button">Открыть в Google Sheets</button>
+    </div>
+    <div class="reg-wrap">
+      <table class="reg">
+        <thead><tr><th>№</th><th>Дата</th><th>Покупатель</th><th>Позиций</th><th>Наценка</th><th>Итого с НДС</th><th></th></tr></thead>
+        <tbody id="registry-body"></tbody>
+      </table>
+    </div>
+    <div class="field" style="margin-top: 10px">
+      <label for="sheet-url">Ссылка на таблицу Google Sheets</label>
+      <input id="sheet-url" type="text" placeholder="https://docs.google.com/spreadsheets/d/…">
+    </div>
+    <p class="hint">Каждое сформированное КП попадает сюда автоматически. «Строка» копирует данные для вставки в Google Sheets, «Открыть» возвращает КП в форму. CSV можно импортировать в таблицу через «Файл → Импорт».</p>
+    <div class="modal-actions">
+      <button class="btn" id="registry-close" type="button">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay no-print" id="pdf-overlay" hidden>
+  <div class="modal wide">
+    <h3>Разбор счёта из PDF (без ИИ)</h3>
+    <p class="hint">Откройте PDF-счёт, выделите весь текст (Ctrl+A), скопируйте (Ctrl+C) и вставьте сюда. Программа найдёт строки вида «наименование — количество — ед. — цена — сумма». Скан или фото разобрать нельзя — нужен текстовый PDF.</p>
+    <textarea id="pdf-text" placeholder="Поставщик: ООО «ВентКомплект» ИНН 7810000000&#10;1 Воздуховод круглый Ø315 L=1000 12 шт. 980,00 11 760,00&#10;2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00"></textarea>
+    <div class="modal-actions" style="margin-top: 8px">
+      <span class="hint" id="pdf-info"></span>
+      <button class="btn" id="pdf-pick" type="button">Открыть PDF-файл</button>
+      <button class="btn" id="pdf-cancel" type="button">Отмена</button>
+      <button class="btn primary" id="pdf-parse" type="button">Распознать</button>
+    </div>
+    <div id="pdf-result" hidden>
+      <div class="field" style="margin: 12px 0 8px">
+        <label for="pdf-supplier">Поставщик из текста счёта (подставится, если поле поставщика пустое)</label>
+        <input id="pdf-supplier" type="text">
+      </div>
+      <div class="rows-wrap">
+        <table class="rows" id="pdf-table">
+          <thead><tr><th></th><th>№</th><th>Наименование</th><th>Кол-во</th><th>Ед.</th><th>Цена с НДС</th><th>Сумма в счёте</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="modal-actions">
+        <span class="hint" id="pdf-warn"></span>
+        <button class="btn primary" id="pdf-add" type="button">Добавить выбранные</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast no-print" id="toast"></div>
+<noscript><p style="padding:16px">Для работы приложения нужен JavaScript.</p></noscript>
+<script src="core.js"></script>
+<script src="doc-css.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

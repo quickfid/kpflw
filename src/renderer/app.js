@@ -1,995 +1,12 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Помощник по КП</title>
-<style>
-  :root {
-    --bg: #eef1f5;
-    --panel: #ffffff;
-    --ink: #111827;
-    --muted: #5b6472;
-    --line: #cfd5dd;
-    --soft: #f6f7f9;
-    --accent: #1f4fd8;
-    --accent-dark: #183fb0;
-    --ok: #17753a;
-    --ok-bg: #e9f7ee;
-    --bad: #b42318;
-    --bad-bg: #fdecea;
-    --warn: #9a5b00;
-    --warn-bg: #fff4d6;
-  }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body { margin: 0; }
-  body {
-    font: 14px/1.45 Arial, Helvetica, sans-serif;
-    color: var(--ink);
-    background: var(--bg);
-  }
-  button, input, select, textarea { font: inherit; color: inherit; }
-
-  /* ---------- Верхняя панель ---------- */
-  .topbar { background: #fff; border-bottom: 1px solid var(--line); }
-  .topbar-inner {
-    max-width: 1080px; margin: 0 auto; padding: 12px 16px;
-    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand-mark {
-    width: 38px; height: 38px; border-radius: 9px; background: var(--accent); color: #fff;
-    display: grid; place-items: center; font-weight: bold; letter-spacing: .5px;
-  }
-  .brand-title { font-size: 17px; font-weight: bold; }
-  .brand-sub { font-size: 12px; color: var(--muted); }
-  .topbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-
-  /* ---------- Кнопки ---------- */
-  .btn {
-    border: 1px solid var(--line); background: #fff; border-radius: 8px;
-    padding: 8px 14px; cursor: pointer; white-space: nowrap;
-  }
-  .btn:hover { background: var(--soft); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: bold; }
-  .btn.primary:hover { background: var(--accent-dark); }
-  .btn.big { padding: 12px 28px; font-size: 16px; }
-  .btn.danger { color: var(--bad); border-color: #f1c1bb; }
-  .btn.danger:hover { background: var(--bad-bg); }
-  .btn.icon { padding: 4px 9px; line-height: 1.2; }
-
-  /* ---------- Форма ---------- */
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 18px 16px 0; }
-  .lead { color: var(--muted); margin: 0 0 14px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-    padding: 16px 18px; margin-bottom: 14px;
-  }
-  .card h2 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .step {
-    display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
-    background: var(--accent); color: #fff; font-size: 13px; font-weight: bold; flex: none;
-  }
-  .tag { font-size: 11px; font-weight: normal; border: 1px solid currentColor; border-radius: 999px; padding: 1px 8px; }
-  .tag.req { color: var(--bad); }
-  .tag.opt { color: var(--muted); }
-  .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 12px; }
-  .col-3 { grid-column: span 3; }
-  .col-4 { grid-column: span 4; }
-  .col-6 { grid-column: span 6; }
-  .col-12 { grid-column: span 12; }
-  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-  .field > label, .lbl { font-size: 12px; color: var(--muted); }
-  input[type=text], input[type=date], select, textarea {
-    border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
-    background: #fff; width: 100%; min-width: 0;
-  }
-  textarea { resize: vertical; }
-  input:focus, select:focus, textarea:focus { outline: 2px solid rgba(31, 79, 216, .25); border-color: var(--accent); }
-  .invalid { border-color: var(--bad) !important; background: var(--bad-bg) !important; }
-  .section-invalid { border-color: var(--bad) !important; box-shadow: 0 0 0 2px rgba(180, 35, 24, .15); }
-  .radios { display: flex; gap: 16px; padding: 6px 0; }
-  .radios label, .check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-  .check { margin-top: 10px; color: var(--muted); font-size: 13px; }
-  .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
-  details.card > summary { cursor: pointer; font-weight: bold; }
-  details.card[open] > summary { margin-bottom: 12px; }
-
-  /* ---------- Счета ---------- */
-  .invoice { border: 1px solid var(--line); border-radius: 9px; margin-bottom: 12px; overflow: hidden; }
-  .invoice-head {
-    display: flex; gap: 10px; align-items: flex-end; padding: 10px 12px;
-    background: var(--soft); border-bottom: 1px solid var(--line); flex-wrap: wrap;
-  }
-  .invoice-head .field { flex: 1 1 260px; }
-  .badge {
-    display: inline-block; font-size: 11px; padding: 3px 9px; border-radius: 999px;
-    border: 1px solid var(--line); color: var(--muted); white-space: nowrap; margin-bottom: 7px;
-  }
-  .badge.prio { color: var(--ok); border-color: #b7e2c4; background: var(--ok-bg); }
-  .badge.markup { color: var(--warn); border-color: #f0d799; background: var(--warn-bg); }
-  .rows-wrap { overflow-x: auto; }
-  table.rows { width: 100%; border-collapse: collapse; min-width: 900px; }
-  table.rows th {
-    text-align: left; font-size: 11px; color: var(--muted); font-weight: normal;
-    padding: 6px 8px; border-bottom: 1px solid var(--line);
-  }
-  table.rows td { padding: 4px 6px; border-bottom: 1px solid #eef0f3; vertical-align: middle; }
-  table.rows td.no { width: 34px; text-align: center; color: var(--muted); }
-  table.rows td.w-qty { width: 96px; }
-  table.rows td.w-unit { width: 84px; }
-  table.rows td.w-price { width: 124px; }
-  table.rows td.w-cat { width: 236px; }
-  table.rows td.w-del { width: 44px; text-align: center; }
-  table.rows input, table.rows select { padding: 5px 7px; }
-  .invoice-foot {
-    display: flex; justify-content: space-between; align-items: center; gap: 10px;
-    padding: 8px 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted);
-  }
-
-  /* ---------- Кнопка формирования ---------- */
-  .generate-bar {
-    position: sticky; bottom: 0; z-index: 5;
-    background: rgba(238, 241, 245, .96); backdrop-filter: blur(4px);
-    padding: 12px 0 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
-  }
-  .errors {
-    flex: 1 1 100%; background: var(--bad-bg); border: 1px solid #f1c1bb; color: var(--bad);
-    border-radius: 8px; padding: 10px 12px;
-  }
-  .errors ul { margin: 6px 0 0; padding-left: 18px; }
-
-  /* ---------- Окно вставки ---------- */
-  .overlay {
-    position: fixed; inset: 0; background: rgba(17, 24, 39, .5); z-index: 50;
-    display: grid; place-items: center; padding: 16px;
-  }
-  .modal {
-    background: #fff; border-radius: 12px; width: min(780px, 100%); padding: 18px;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, .3);
-  }
-  .modal h3 { margin: 0 0 6px; }
-  .modal textarea { height: 220px; font-family: Consolas, "Courier New", monospace; font-size: 12px; white-space: pre; }
-  .modal-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; }
-  .modal-actions .hint { margin: 0 auto 0 0; }
-  .modal.wide { width: min(1060px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
-  .inline { display: flex; gap: 8px; align-items: center; }
-  .inline > select, .inline > input { flex: 1 1 auto; }
-  .btn.small { padding: 4px 9px; font-size: 12px; }
-  .tag-warn { color: var(--warn); }
-  .reg-wrap { max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-  table.reg { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.reg th {
-    position: sticky; top: 0; background: var(--soft); text-align: left; font-size: 11px;
-    color: var(--muted); font-weight: normal; padding: 6px 8px; border-bottom: 1px solid var(--line);
-  }
-  table.reg td { padding: 6px 8px; border-bottom: 1px solid #eef0f3; vertical-align: top; }
-  table.reg td.num { text-align: right; white-space: nowrap; }
-  table.reg td.acts { white-space: nowrap; text-align: right; }
-  table.reg td.acts .btn + .btn { margin-left: 4px; }
-  table.reg .empty { text-align: center; color: var(--muted); padding: 18px; }
-  .modal .rows-wrap { max-height: 40vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
-  .modal table.rows { min-width: 760px; }
-  .modal table.rows td.w-chk { width: 34px; text-align: center; }
-  .modal table.rows td.w-sum { width: 130px; color: var(--muted); white-space: nowrap; }
-
-  /* ---------- Результат ---------- */
-  .preview { max-width: 1080px; margin: 0 auto; padding: 20px 16px 0; }
-  .preview-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
-  .preview-toolbar .spacer { flex: 1 1 auto; }
-  .stale {
-    background: var(--warn-bg); border: 1px solid #f0d799; color: var(--warn);
-    border-radius: 8px; padding: 8px 12px; margin-bottom: 12px;
-  }
-  .checks h3 { margin: 0 0 8px; font-size: 15px; }
-  .check-line { display: flex; gap: 8px; padding: 3px 0; }
-  .check-line .ico { color: var(--ok); font-weight: bold; flex: none; }
-  .check-line.bad { color: var(--bad); }
-  .check-line.bad .ico { color: var(--bad); }
-  .check-sup { color: var(--muted); font-size: 12px; margin: 8px 0 0; padding-left: 26px; }
-  .check-sup div { padding: 1px 0; }
-  .doc-wrap { overflow-x: auto; padding: 20px 12px 56px; }
-
-  .toast {
-    position: fixed; right: 16px; bottom: 16px; z-index: 60;
-    background: #111827; color: #fff; padding: 10px 14px; border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, .25); opacity: 0; transform: translateY(8px);
-    transition: opacity .2s, transform .2s; pointer-events: none;
-  }
-  .toast.show { opacity: 1; transform: none; }
-
-  @media (max-width: 760px) {
-    .col-3, .col-4, .col-6 { grid-column: span 12; }
-  }
-  @media print {
-    .no-print { display: none !important; }
-    body { background: #fff; }
-    .doc-wrap { padding: 0; overflow: visible; }
-  }
-</style>
-
-<style id="doc-css">
-/* ---------- Документ (A4, Arial) ---------- */
-@page { size: A4; margin: 12mm 14mm; }
-.page {
-  box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto;
-  padding: 14mm 15mm; background: #fff; color: #000;
-  font-family: Arial, Helvetica, sans-serif; font-size: 10pt; line-height: 1.35;
-  box-shadow: 0 2px 16px rgba(0, 0, 0, .2);
-}
-.page * { box-sizing: border-box; }
-.page p { margin: 0; }
-.page .doc-title { text-align: center; font-size: 14pt; font-weight: bold; margin: 0 0 14px; }
-.page table { border-collapse: collapse; width: 100%; }
-.page .bank { margin-bottom: 12px; font-size: 9pt; }
-.page .bank td { border: 1px solid #000; padding: 4px 6px; vertical-align: top; }
-.page .bank .b-name { width: 50%; }
-.page .bank .b-lbl { width: 14%; white-space: nowrap; }
-.page .bank .b-val { width: 36%; font-weight: bold; white-space: nowrap; }
-.page .parties { margin-bottom: 12px; }
-.page .parties p { margin-bottom: 5px; }
-.page .items { font-size: 9pt; }
-.page .items th, .page .items td { border: 1px solid #000; padding: 3px 5px; vertical-align: top; }
-.page .items thead th {
-  background: #e6e6e6; font-weight: bold; text-align: center;
-  -webkit-print-color-adjust: exact; print-color-adjust: exact;
-}
-.page .items td.c { text-align: center; white-space: nowrap; }
-.page .items td.money { text-align: right; white-space: nowrap; }
-.page .cond { margin: 12px 0; break-inside: avoid; page-break-inside: avoid; }
-.page .cond h2 { font-size: 10pt; font-weight: bold; margin: 0 0 4px; }
-.page .cond p { margin: 0 0 3px; }
-.page .totals { width: 58%; margin: 8px 0 10px auto; break-inside: avoid; page-break-inside: avoid; }
-.page .totals .t-row { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
-.page .totals .t-row span:last-child { white-space: nowrap; }
-.page .totals .grand { font-weight: bold; }
-.page .words { margin: 8px 0 2px; }
-.page .count { margin-bottom: 20px; }
-.page .signs { margin-top: 22px; break-inside: avoid; page-break-inside: avoid; }
-.page .signs td { width: 33.33%; padding: 0 9px; vertical-align: bottom; }
-.page .signs .sign { display: flex; align-items: flex-end; gap: 6px; white-space: nowrap; font-size: 9.5pt; }
-.page .signs .line { flex: 1 1 auto; border-bottom: 1px solid #000; height: 1.15em; min-width: 30px; }
-@media print {
-  .page { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
-  .page .items thead { display: table-header-group; }
-  .page .items tr { break-inside: avoid; page-break-inside: avoid; }
-}
-</style>
-</head>
-<body>
-
-<header class="topbar no-print">
-  <div class="topbar-inner">
-    <div class="brand">
-      <span class="brand-mark">КП</span>
-      <div>
-        <div class="brand-title">Помощник по КП</div>
-        <div class="brand-sub">Работает офлайн в одном файле · данные никуда не отправляются</div>
-      </div>
-    </div>
-    <div class="topbar-actions">
-      <button class="btn" id="btn-example" title="Заполнить демонстрационными данными">Пример</button>
-      <button class="btn" id="btn-registry" title="История сформированных КП">Реестр КП</button>
-      <button class="btn" id="btn-settings" title="Наценки, порог, НДС">Настройки</button>
-      <button class="btn" id="btn-open" title="Загрузить ранее сохранённый черновик (JSON)">Открыть черновик</button>
-      <button class="btn" id="btn-save" title="Сохранить черновик в файл (JSON)">Сохранить черновик</button>
-      <button class="btn" id="btn-new" title="Следующий номер, чистая форма">Новое КП</button>
-      <input type="file" id="file-open" accept=".json,application/json" hidden>
-    </div>
-  </div>
-</header>
-
-<main class="wrap no-print" id="editor">
-  <p class="lead">Заполните покупателя и условия, добавьте позиции из счетов поставщиков и нажмите «Сформировать КП». Пока обязательные поля не заполнены, расчёт не выполняется.</p>
-
-  <section class="card" id="sec-buyer">
-    <h2><span class="step">1</span> КП и покупатель <span class="tag req">обязательно</span></h2>
-    <div class="grid">
-      <div class="field col-3">
-        <label for="number">Номер КП</label>
-        <input id="number" type="text" inputmode="numeric">
-      </div>
-      <div class="field col-3">
-        <label for="date">Дата</label>
-        <input id="date" type="date">
-      </div>
-      <div class="field col-12">
-        <label for="buyer">Покупатель (название или реквизиты)</label>
-        <textarea id="buyer" rows="3" placeholder="ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1"></textarea>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" id="sec-templates">
-    <h2>Шаблоны условий <span class="tag opt">необязательно</span></h2>
-    <div class="grid">
-      <div class="field col-6">
-        <label for="tpl-select">Готовый шаблон</label>
-        <div class="inline">
-          <select id="tpl-select"></select>
-          <button class="btn" id="tpl-apply" type="button">Применить</button>
-          <button class="btn danger" id="tpl-delete" type="button">Удалить</button>
-        </div>
-      </div>
-      <div class="field col-6">
-        <label for="tpl-name">Сохранить текущие условия как шаблон</label>
-        <div class="inline">
-          <input id="tpl-name" type="text" placeholder="Название шаблона">
-          <button class="btn" id="tpl-save" type="button">Сохранить</button>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" id="sec-delivery">
-    <h2><span class="step">2</span> Условия поставки <span class="tag req">обязательно</span></h2>
-    <div class="grid">
-      <div class="field col-3">
-        <span class="lbl">Доставка включена?</span>
-        <div class="radios" id="delivery-included">
-          <label><input type="radio" name="delivery-included" value="yes"> Да</label>
-          <label><input type="radio" name="delivery-included" value="no"> Нет</label>
-        </div>
-      </div>
-      <div class="field col-3" id="f-delivery-cost">
-        <label for="delivery-cost">Стоимость доставки</label>
-        <input id="delivery-cost" type="text" placeholder="5 000,00 или «бесплатно»">
-      </div>
-      <div class="field col-6" id="f-delivery-where">
-        <label for="delivery-where">Куда</label>
-        <input id="delivery-where" type="text" placeholder="г. Москва, ул. Ленина, д. 1">
-      </div>
-      <div class="field col-12">
-        <label for="delivery-term">Срок поставки</label>
-        <input id="delivery-term" type="text" placeholder="10 рабочих дней с момента оплаты">
-      </div>
-    </div>
-    <label class="check" id="f-delivery-line">
-      <input type="checkbox" id="delivery-line">
-      Показать доставку отдельной строкой в таблице (войдёт в «Итого с НДС» и в порог наценки)
-    </label>
-  </section>
-
-  <section class="card" id="sec-payment">
-    <h2><span class="step">3</span> Условия оплаты <span class="tag req">обязательно</span></h2>
-    <div class="grid">
-      <div class="field col-4">
-        <label for="payment-type">Тип оплаты</label>
-        <select id="payment-type">
-          <option value="">— выберите —</option>
-          <option value="prepay">Предоплата</option>
-          <option value="postpay">По факту</option>
-          <option value="partial">Частичная</option>
-        </select>
-      </div>
-      <div class="field col-4" id="f-payment-percent">
-        <label for="payment-percent">Предоплата, %</label>
-        <input id="payment-percent" type="text" inputmode="decimal" placeholder="100">
-      </div>
-      <div class="field col-4" id="f-payment-term">
-        <label for="payment-term">Срок оплаты</label>
-        <input id="payment-term" type="text" placeholder="в течение 5 рабочих дней с даты выставления счёта">
-      </div>
-      <div class="field col-12" id="f-payment-rest">
-        <label for="payment-rest">Остаток оплаты (для частичной)</label>
-        <input id="payment-rest" type="text" placeholder="по факту поставки в течение 5 рабочих дней">
-      </div>
-    </div>
-  </section>
-
-  <section class="card" id="sec-invoices">
-    <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
-    <datalist id="supplier-list"></datalist>
-    <div id="invoices"></div>
-  </section>
-
-  <section class="card" id="sec-extra">
-    <h2>Дополнительные условия <span class="tag opt">необязательно</span></h2>
-    <textarea id="extra" rows="2" placeholder="Например: срок действия предложения — 10 дней. Каждая строка будет отдельным пунктом в блоке условий."></textarea>
-  </section>
-
-  <details class="card" id="sec-supplier">
-    <summary>Поставщик, банк и подписанты — по умолчанию</summary>
-    <div class="grid" style="margin-bottom: 12px">
-      <div class="field col-6">
-        <label for="profile-select">Профиль «от кого»</label>
-        <div class="inline">
-          <select id="profile-select"></select>
-          <button class="btn" id="profile-apply" type="button">Загрузить</button>
-          <button class="btn danger" id="profile-delete" type="button">Удалить</button>
-        </div>
-      </div>
-      <div class="field col-6">
-        <label for="profile-name">Сохранить текущие реквизиты как профиль</label>
-        <div class="inline">
-          <input id="profile-name" type="text" placeholder="Название профиля">
-          <button class="btn" id="profile-save" type="button">Сохранить</button>
-        </div>
-      </div>
-    </div>
-    <div class="grid">
-      <div class="field col-6"><label for="sup-name">Наименование поставщика</label><input id="sup-name" type="text"></div>
-      <div class="field col-3"><label for="sup-inn">ИНН</label><input id="sup-inn" type="text"></div>
-      <div class="field col-3"><label for="sup-kpp">КПП</label><input id="sup-kpp" type="text"></div>
-      <div class="field col-6"><label for="sup-address">Адрес</label><input id="sup-address" type="text"></div>
-      <div class="field col-6"><label for="sup-phone">Телефоны</label><input id="sup-phone" type="text"></div>
-      <div class="field col-6"><label for="sup-bank">Банк получателя</label><input id="sup-bank" type="text"></div>
-      <div class="field col-6"><label for="sup-bik">БИК</label><input id="sup-bik" type="text"></div>
-      <div class="field col-3"><label for="sup-ks">к/с</label><input id="sup-ks" type="text"></div>
-      <div class="field col-3"><label for="sup-rs">р/с</label><input id="sup-rs" type="text"></div>
-      <div class="field col-4"><label for="sign-director">Руководитель</label><input id="sign-director" type="text"></div>
-      <div class="field col-4"><label for="sign-accountant">Бухгалтер</label><input id="sign-accountant" type="text"></div>
-      <div class="field col-4"><label for="sign-manager">Менеджер</label><input id="sign-manager" type="text"></div>
-    </div>
-    <p class="hint"><button class="btn" id="btn-reset-supplier" type="button">Вернуть реквизиты по умолчанию</button></p>
-  </details>
-
-  <div class="generate-bar">
-    <div id="errors" class="errors" hidden></div>
-    <button class="btn primary big" id="btn-generate" type="button">Сформировать КП</button>
-    <button class="btn" id="btn-clear" type="button" title="Убрать все счета, остальное оставить">Очистить счета</button>
-    <span class="hint" id="autosave-note"></span>
-  </div>
-</main>
-
-<section class="preview no-print" id="preview" hidden>
-  <div class="preview-toolbar">
-    <button class="btn primary" id="btn-print" type="button">Печать / Сохранить в PDF</button>
-    <button class="btn" id="btn-download" type="button" title="Сохранить готовое КП отдельным HTML-файлом">Скачать КП (HTML)</button>
-    <button class="btn" id="btn-csv" type="button" title="Таблица позиций для Excel">Скачать позиции (CSV)</button>
-    <button class="btn" id="btn-copy-check" type="button">Скопировать проверку</button>
-    <span class="spacer"></span>
-    <button class="btn" id="btn-next" type="button" title="Следующий номер, чистая форма">Новое КП →</button>
-  </div>
-  <div id="stale" class="stale" hidden>Данные изменились после расчёта. Нажмите «Сформировать КП», чтобы пересчитать документ.</div>
-  <div class="card checks" id="checks"></div>
-</section>
-
-<div class="doc-wrap" id="doc-wrap" hidden>
-  <div class="page" id="doc"></div>
-</div>
-
-<div class="overlay no-print" id="paste-overlay" hidden>
-  <div class="modal">
-    <h3>Вставка позиций из Excel</h3>
-    <p class="hint">Скопируйте в Excel столбцы «Наименование», «Кол-во», «Ед. изм.», «Цена» и вставьте сюда (Ctrl+V). Столбцы распознаются и по заголовкам, и по порядку; столбец «Ед. изм.» можно пропустить.</p>
-    <textarea id="paste-text" placeholder="Воздуховод круглый Ø315 L=1000&#9;12&#9;шт.&#9;980,00&#10;Отвод круглый Ø315 90°&#9;6&#9;шт.&#9;620,00"></textarea>
-    <div class="modal-actions">
-      <span class="hint" id="paste-info"></span>
-      <button class="btn" id="paste-cancel" type="button">Отмена</button>
-      <button class="btn primary" id="paste-ok" type="button">Добавить позиции</button>
-    </div>
-  </div>
-</div>
-
-<div class="overlay no-print" id="settings-overlay" hidden>
-  <div class="modal">
-    <h3>Настройки расчёта</h3>
-    <p class="hint">По умолчанию: наценка 15%, при итоге меньше 150 000 ₽ — 20%, НДС 22%. «Компания Приоритет» всегда без наценки.</p>
-    <div class="grid">
-      <div class="field col-3"><label for="rule-markup">Наценка, %</label><input id="rule-markup" type="text" inputmode="decimal"></div>
-      <div class="field col-3"><label for="rule-markup-alt">Наценка при пересчёте, %</label><input id="rule-markup-alt" type="text" inputmode="decimal"></div>
-      <div class="field col-3"><label for="rule-threshold">Порог, ₽</label><input id="rule-threshold" type="text" inputmode="decimal"></div>
-      <div class="field col-3"><label for="rule-vat">НДС, %</label><input id="rule-vat" type="text" inputmode="decimal"></div>
-    </div>
-    <div class="modal-actions">
-      <button class="btn" id="settings-reset" type="button">По умолчанию</button>
-      <button class="btn" id="settings-cancel" type="button">Отмена</button>
-      <button class="btn primary" id="settings-ok" type="button">Сохранить</button>
-    </div>
-  </div>
-</div>
-
-<div class="overlay no-print" id="registry-overlay" hidden>
-  <div class="modal wide">
-    <h3>Реестр КП</h3>
-    <div class="inline" style="margin-bottom: 10px">
-      <input id="registry-search" type="text" placeholder="Поиск по номеру, покупателю, поставщику">
-      <button class="btn" id="registry-csv" type="button">Скачать CSV</button>
-      <button class="btn" id="registry-sheet" type="button">Открыть в Google Sheets</button>
-    </div>
-    <div class="reg-wrap">
-      <table class="reg">
-        <thead><tr><th>№</th><th>Дата</th><th>Покупатель</th><th>Позиций</th><th>Наценка</th><th>Итого с НДС</th><th></th></tr></thead>
-        <tbody id="registry-body"></tbody>
-      </table>
-    </div>
-    <div class="field" style="margin-top: 10px">
-      <label for="sheet-url">Ссылка на таблицу Google Sheets</label>
-      <input id="sheet-url" type="text" placeholder="https://docs.google.com/spreadsheets/d/…">
-    </div>
-    <p class="hint">Каждое сформированное КП попадает сюда автоматически. «Строка» копирует данные для вставки в Google Sheets, «Открыть» возвращает КП в форму. CSV можно импортировать в таблицу через «Файл → Импорт».</p>
-    <div class="modal-actions">
-      <button class="btn" id="registry-close" type="button">Закрыть</button>
-    </div>
-  </div>
-</div>
-
-<div class="overlay no-print" id="pdf-overlay" hidden>
-  <div class="modal wide">
-    <h3>Разбор счёта из PDF (без ИИ)</h3>
-    <p class="hint">Откройте PDF-счёт, выделите весь текст (Ctrl+A), скопируйте (Ctrl+C) и вставьте сюда. Программа найдёт строки вида «наименование — количество — ед. — цена — сумма». Скан или фото разобрать нельзя — нужен текстовый PDF.</p>
-    <textarea id="pdf-text" placeholder="Поставщик: ООО «ВентКомплект» ИНН 7810000000&#10;1 Воздуховод круглый Ø315 L=1000 12 шт. 980,00 11 760,00&#10;2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00"></textarea>
-    <div class="modal-actions" style="margin-top: 8px">
-      <span class="hint" id="pdf-info"></span>
-      <button class="btn" id="pdf-cancel" type="button">Отмена</button>
-      <button class="btn primary" id="pdf-parse" type="button">Распознать</button>
-    </div>
-    <div id="pdf-result" hidden>
-      <div class="field" style="margin: 12px 0 8px">
-        <label for="pdf-supplier">Поставщик из текста счёта (подставится, если поле поставщика пустое)</label>
-        <input id="pdf-supplier" type="text">
-      </div>
-      <div class="rows-wrap">
-        <table class="rows" id="pdf-table">
-          <thead><tr><th></th><th>№</th><th>Наименование</th><th>Кол-во</th><th>Ед.</th><th>Цена с НДС</th><th>Сумма в счёте</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div class="modal-actions">
-        <span class="hint" id="pdf-warn"></span>
-        <button class="btn primary" id="pdf-add" type="button">Добавить выбранные</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="toast no-print" id="toast"></div>
-<noscript><p style="padding:16px">Для работы приложения нужен JavaScript.</p></noscript>
-
-<script id="core">
-'use strict';
-/* =====================================================================
-   Ядро: расчёт, категории, сортировка, форматирование, сумма прописью.
-   Чистые функции без обращения к странице.
-   ===================================================================== */
-
-const CATEGORIES = [
-  'Воздуховоды круглые',
-  'Воздуховоды прямоугольные',
-  'Отводы',
-  'Переходы',
-  'Тройники',
-  'Шумоглушители',
-  'Дроссель-клапаны',
-  'Клапаны',
-  'Решётки',
-  'Диффузоры',
-  'Изоляция трубная',
-  'Изоляция рулонная',
-  'Прочее',
-];
-const THRESHOLD_CENTS = 15000000;   // 150 000,00 ₽
-const MARKUP_DEFAULT = 15;          // % для поставщиков, кроме «Компании Приоритет»
-const MARKUP_ALT = 20;              // % при пересчёте, если итог с 15% меньше порога
-const VAT_RATE = 22;                // НДС, %
-/* Правила расчёта можно менять в настройках — это значения по умолчанию */
-const DEFAULT_RULES = { markup: MARKUP_DEFAULT, markupAlt: MARKUP_ALT, thresholdCents: THRESHOLD_CENTS, vat: VAT_RATE };
-
-/* ---------- Деньги в копейках (целые), округление «половина вверх» ---------- */
-function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
-function toCents(n) { return Math.round((Number(n) + Number.EPSILON) * 100); }
-function markupCents(baseCents, pct) { return Math.floor(baseCents * (100 + pct) / 100 + 0.5 + 1e-9); }
-function lineSumCents(priceCents, qty) { return Math.floor(priceCents * qty + 0.5 + 1e-9); }
-function vatFromTotalCents(totalCents, rate) {
-  const r = rate == null ? VAT_RATE : Number(rate);
-  if (!(r > 0)) return 0;
-  const den = 100 + r;
-  return Math.floor((totalCents * r * 2 + den) / (2 * den));
-}
-
-/* ---------- Форматирование: 1 234,56 ---------- */
-function fmtCents(cents) {
-  const neg = cents < 0;
-  const abs = Math.abs(Math.round(cents));
-  const rub = Math.floor(abs / 100);
-  const kop = abs % 100;
-  const rubStr = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
-  return (neg ? '−' : '') + rubStr + ',' + String(kop).padStart(2, '0');
-}
-function parseDisplayed(str) {
-  const s = String(str || '').replace(/[\s\u00A0\u202F]/g, '').replace(',', '.');
-  const n = Number(s);
-  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
-}
-function fmtQty(q) {
-  if (!Number.isFinite(q)) return '';
-  return String(Math.round(q * 1000) / 1000).replace('.', ',');
-}
-function parseNum(v) {
-  if (typeof v === 'number') return v;
-  let s = String(v == null ? '' : v).replace(/[\s\u00A0\u202F]/g, '').replace(/(?:руб\.?|₽|р\.)$/i, '');
-  if (!s) return NaN;
-  const commas = (s.match(/,/g) || []).length;
-  const dots = (s.match(/\./g) || []).length;
-  if (commas && dots) {
-    s = s.lastIndexOf(',') > s.lastIndexOf('.')
-      ? s.replace(/\./g, '').replace(',', '.')
-      : s.replace(/,/g, '');
-  } else if (commas > 1) {
-    s = s.replace(/,/g, '');
-  } else if (dots > 1) {
-    s = s.replace(/\./g, '');
-  } else if (commas === 1) {
-    s = s.replace(',', '.');
-  }
-  return Number(s);
-}
-function isNumLike(v) {
-  const s = String(v == null ? '' : v).trim();
-  return s !== '' && Number.isFinite(parseNum(s));
-}
-
-/* ---------- Сумма прописью ---------- */
-const W_ONES_M = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
-const W_ONES_F = ['', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
-const W_TEENS = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать',
-  'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать'];
-const W_TENS = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
-const W_HUND = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
-
-function plural(n, one, two, five) {
-  const a = Math.abs(n) % 100;
-  const b = a % 10;
-  if (a > 10 && a < 20) return five;
-  if (b > 1 && b < 5) return two;
-  if (b === 1) return one;
-  return five;
-}
-function tripletToWords(n, female) {
-  const out = [];
-  const h = Math.floor(n / 100) % 10;
-  const t = Math.floor(n / 10) % 10;
-  const u = n % 10;
-  if (h) out.push(W_HUND[h]);
-  if (t === 1) out.push(W_TEENS[u]);
-  else {
-    if (t) out.push(W_TENS[t]);
-    if (u) out.push((female ? W_ONES_F : W_ONES_M)[u]);
-  }
-  return out.join(' ');
-}
-function intToWords(n) {
-  if (n === 0) return 'ноль';
-  const parts = [];
-  const millions = Math.floor(n / 1e6);
-  const thousands = Math.floor(n / 1e3) % 1000;
-  const rest = n % 1000;
-  if (millions) parts.push(tripletToWords(millions, false), plural(millions, 'миллион', 'миллиона', 'миллионов'));
-  if (thousands) parts.push(tripletToWords(thousands, true), plural(thousands, 'тысяча', 'тысячи', 'тысяч'));
-  if (rest) parts.push(tripletToWords(rest, false));
-  return parts.join(' ');
-}
-function moneyToWords(totalCents) {
-  const rub = Math.floor(totalCents / 100);
-  const kop = totalCents % 100;
-  const rubWords = intToWords(rub);
-  const rubWord = plural(rub, 'рубль', 'рубля', 'рублей');
-  const kopWord = plural(kop, 'копейка', 'копейки', 'копеек');
-  const kopStr = String(kop).padStart(2, '0');
-  return {
-    rub, kop, rubWord, kopWord, kopStr,
-    text: rubWords.charAt(0).toUpperCase() + rubWords.slice(1) + ' ' + rubWord + ' ' + kopStr + ' ' + kopWord,
-  };
-}
-/* Обратный разбор прописи — для самопроверки */
-function wordsToInt(words) {
-  const map = { 'ноль': 0 };
-  W_ONES_M.forEach((w, i) => { if (w) map[w] = i; });
-  W_ONES_F.forEach((w, i) => { if (w && !(w in map)) map[w] = i; });
-  W_TEENS.forEach((w, i) => { map[w] = 10 + i; });
-  W_TENS.forEach((w, i) => { if (w) map[w] = i * 10; });
-  W_HUND.forEach((w, i) => { if (w) map[w] = i * 100; });
-  let total = 0, cur = 0, seen = false;
-  for (const raw of String(words || '').toLowerCase().split(/\s+/)) {
-    const w = raw.trim();
-    if (!w) continue;
-    if (w in map) { cur += map[w]; seen = true; }
-    else if (/^тысяч/.test(w)) { total += cur * 1000; cur = 0; seen = true; }
-    else if (/^миллион/.test(w)) { total += cur * 1e6; cur = 0; seen = true; }
-    else return null;
-  }
-  return seen ? total + cur : null;
-}
-
-/* ---------- Категории ---------- */
-function detectCategory(name) {
-  const s = String(name || '').toLowerCase().replace(/ё/g, 'е');
-  if (!s.trim()) return 12;
-  if (/дроссел/.test(s)) return 6;                                         // раньше «клапанов»
-  if (/шумоглуш|глушител/.test(s)) return 5;
-  if (/воздуховод|(^|\s)труб[аы](\s|$)|спиральн/.test(s)) {
-    if (/прямоуг/.test(s) || (/\d\s*[xх×*]\s*\d/.test(s) && !/кругл|ø/.test(s))) return 1;
-    if (/кругл|ø|ф\s*\d|d\s*=\s*\d|диаметр|спиральн/.test(s)) return 0;
-  }
-  if (/отвод/.test(s)) return 2;
-  if (/переход/.test(s)) return 3;
-  if (/тройник/.test(s)) return 4;
-  if (/клапан|кву|квк/.test(s)) return 7;
-  if (/решетк|решетчат/.test(s)) return 8;
-  if (/диффузор|дифузор|анемостат/.test(s)) return 9;
-  if (/рулон|изолон|пенофол/.test(s)) return 11;
-  if (/изоляц|изолир|каучук|k-?flex|к-флекс|энергофлекс|трубк/.test(s) &&
-      /труб|трубк|(^|\s)st(\s|$)|эко|air/.test(s)) return 10;
-  return 12;
-}
-
-/* ---------- Сортировка по типоразмеру ---------- */
-function sizeKey(name) {
-  const s = String(name || '').toLowerCase().replace(/,/g, '.');
-  return (s.match(/\d+(?:\.\d+)?/g) || []).map(Number);
-}
-function compareItems(a, b) {
-  if (!!a.last !== !!b.last) return a.last ? 1 : -1;
-  if (a.category !== b.category) return a.category - b.category;
-  const ka = sizeKey(a.name), kb = sizeKey(b.name);
-  if (!ka.length && !kb.length) return a.name.localeCompare(b.name, 'ru', { numeric: true });
-  if (!ka.length) return 1;
-  if (!kb.length) return -1;
-  const len = Math.min(ka.length, kb.length);
-  for (let i = 0; i < len; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
-  if (ka.length !== kb.length) return ka.length - kb.length;
-  return a.name.localeCompare(b.name, 'ru', { numeric: true });
-}
-
-/* ---------- «Компания Приоритет» ---------- */
-function normName(s) {
-  return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'()\s.,\-]+/g, ' ').trim();
-}
-function isPriority(supplier) {
-  const raw = String(supplier || '');
-  if (/7810483172/.test(raw)) return true;                       // ИНН «Компании Приоритет»
-  const n = normName(raw);
-  if (/(^|\s)компания приоритет(\s|$)/.test(n)) return true;
-  const core = n.replace(/^(ооо|оао|зао|пао|ип)\s+/, '').replace(/^компания\s+/, '');
-  return core === 'приоритет';
-}
-
-/* ---------- Расчёт КП ---------- */
-function calculate(model, rules) {
-  const R = Object.assign({}, DEFAULT_RULES, rules || {});
-  const items = [];
-  const invoiceIdx = new Set();
-  (model.invoices || []).forEach((inv, ii) => {
-    const supplier = String(inv.supplier || '').trim();
-    const priority = isPriority(supplier);
-    (inv.rows || []).forEach((r, ri) => {
-      const name = String(r.name || '').trim();
-      if (!name && !r.qty && !r.price && !r.unit) return;        // пустая строка
-      invoiceIdx.add(ii);
-      items.push({
-        origin: 'invoice', invIndex: ii, rowIndex: ri,
-        supplier, priority, fixed: !!r.fixed, last: false,
-        name, qty: Number(r.qty), unit: String(r.unit || '').trim(),
-        baseCents: toCents(r.price),
-        category: (r.category === '' || r.category == null) ? detectCategory(name) : Number(r.category),
-      });
-    });
-  });
-  const sourceRows = items.length;
-  const dl = model.deliveryLine;
-  if (dl && Number(dl.cost) > 0) {
-    items.push({
-      origin: 'delivery', supplier: '', priority: false, fixed: true, last: true,
-      name: String(dl.name || 'Доставка'), qty: 1, unit: 'усл.',
-      baseCents: toCents(dl.cost), category: CATEGORIES.length - 1,
-    });
-  }
-
-  const priceAt = pct => items.map(it => (it.fixed || it.priority) ? it.baseCents : markupCents(it.baseCents, pct));
-  const sumAt = prices => items.map((it, i) => lineSumCents(prices[i], it.qty));
-  const totalOf = sums => sums.reduce((a, b) => a + b, 0);
-
-  // Шаг 1: всё КП с базовой наценкой («Приоритет» — без изменений)
-  const pBase = priceAt(R.markup);
-  const sBase = sumAt(pBase);
-  const total15 = totalOf(sBase);
-
-  // Шаг 2: порог, пересчёт один раз
-  const useAlt = total15 < R.thresholdCents;
-  const pct = useAlt ? R.markupAlt : R.markup;
-  const prices = useAlt ? priceAt(R.markupAlt) : pBase;
-  const sums = useAlt ? sumAt(prices) : sBase;
-  items.forEach((it, i) => { it.priceCents = prices[i]; it.sumCents = sums[i]; });
-
-  // разбивка по поставщикам — в порядке счетов
-  const bySupplier = [];
-  const map = new Map();
-  items.forEach(it => {
-    if (it.origin !== 'invoice') return;
-    if (!map.has(it.supplier)) {
-      const g = { supplier: it.supplier, priority: it.priority, count: 0, baseCents: 0, finalCents: 0 };
-      map.set(it.supplier, g); bySupplier.push(g);
-    }
-    const g = map.get(it.supplier);
-    g.count += 1;
-    g.baseCents += lineSumCents(it.baseCents, it.qty);
-    g.finalCents += it.sumCents;
-  });
-
-  items.sort(compareItems);
-  items.forEach((it, i) => { it.no = i + 1; });
-
-  const totalCents = totalOf(sums);
-
-  return {
-    items, sourceRows, expectedCount: sourceRows + (items.length - sourceRows),
-    invoiceCount: invoiceIdx.size,
-    count: items.length,
-    totalCents, total15Cents: total15, vatCents: vatFromTotalCents(totalCents, R.vat),
-    pct, useAlt, bySupplier, rules: R,
-    hasMarkupItems: items.some(it => !it.fixed && !it.priority),
-    words: moneyToWords(totalCents),
-  };
-}
-
-/* =====================================================================
-   Разбор текста счёта без ИИ: ищем строки вида
-   «наименование … кол-во [ед.] цена [сумма]» и сверяем кол-во × цену с суммой.
-   ===================================================================== */
-const SEP_GROUP = '\u00A0';   // неразрывный пробел — разделитель тысяч внутри числа
-const SEP_HARD = '\u2007';    // табуляция или два пробела — граница столбцов
-const SEP_CLASS = ' \\u00A0\\u2007';   // эти же разделители внутри набора символов RegExp
-const SEP_ONE = new RegExp('^[' + SEP_CLASS + ']$');
-const INV_NUM = '(?:\\d{1,3}(?:[ \\u00A0]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
-const INV_UNIT = '(?:шт|м2|м²|м3|м³|мм|см|м|кг|г|т|л|компл|усл|ед|пог\\.? м|рул|упак|пар|м/п|м\\.п\\.?|кв\\.? м)\\.?';
-const INV_SKIP = /^(итого|всего|в том числе|ндс|сумма|к оплате|руководител|главный бухгалтер|менеджер|поставщик|покупатель|заказчик|грузополучатель|получатель|основание|комментар|банк|бик|инн|кпп|р\/с|к\/с|адрес|тел|факс|e-?mail|сайт|www|договор|счет|счёт|оплата|условия|гарантия|срок|подпис|печать)/i;
-const INV_UNIT_ONLY = /^(?:шт|м2|м²|м3|м³|мм|см|м|кг|г|т|л|компл|усл|ед|рул|упак|пар)\.?$/i;
-
-/* Пробелы в строке счёта: одиночный пробел неоднозначен (может быть и тысячным разделителем, и границей столбцов),
-   неразрывный пробел — тысячный разделитель, табуляция или два пробела — граница столбцов */
-function invNormalize(line) {
-  return String(line || '')
-    .replace(/[\u202F\u2009]/g, SEP_GROUP)
-    .replace(/\t/g, SEP_HARD)
-    .replace(/ {2,}/g, SEP_HARD)
-    .replace(/ +/g, ' ')
-    .trim();
-}
-/* Все разбиения строки чисел на отдельные числа: пробел может быть разделителем тысяч или чисел */
-function invNumberSplits(str, offset, maxParts) {
-  const out = [];
-  const parts = [];
-  const re = new RegExp('^' + INV_NUM + '$');
-  const n = str.length;
-  (function rec(pos) {
-    if (pos >= n) { if (parts.length) out.push(parts.slice()); return; }
-    if (parts.length >= maxParts) return;
-    for (let end = pos + 1; end <= n; end++) {
-      if (end < n && !SEP_ONE.test(str[end])) continue;
-      const piece = str.slice(pos, end);
-      if (!re.test(piece)) continue;
-      parts.push({ raw: piece, value: parseNum(piece), start: offset + pos, end: offset + end, sep: end < n ? str[end] : '' });
-      rec(end + 1);
-      parts.pop();
-    }
-  })(0);
-  return out;
-}
-function invCountNums(str) {
-  const m = String(str).match(new RegExp(INV_NUM, 'g'));
-  return m ? m.length : 0;
-}
-/* Штраф за «разрыв» тысячной группы: «3 200,00» — это 3 200,00, а не «3» и «200,00».
-   Граница столбцов (табуляция, два пробела) числом не считается; между кол-вом и ценой разрыв не штрафуется. */
-function invGroupBreak(a, b) {
-  if (a.sep === SEP_HARD) return 0;
-  if (/[.,]/.test(a.raw) || a.raw.length > 3) return 0;
-  if (!/^\d{3}(?:[.,]|$)/.test(b.raw)) return 0;
-  return a.sep === SEP_GROUP ? 1.5 : 0.8;
-}
-/* Кандидат на позицию. rank: 0 — сумма сошлась, 0.5 — сошлась не первым числом, 1 — расхождение до 10%,
-   2 — сошлось плохо, 3 — суммы нет. score = rank + штраф за разорванные тысячные группы */
-function invCandidate(name, qty, unit, pieces, anchored, start, parts) {
-  if (!(qty > 0) || !pieces.length || pieces.length > 4) return null;
-  const nums = pieces.map(x => x.value);
-  const price = nums[0];
-  if (!(price >= 0)) return null;
-  const rest = nums.slice(1);
-  const target = qty * price;
-  let sum = null, ok = false, rank;
-  const hitIdx = rest.findIndex(v => Math.abs(v - target) <= 0.02);
-  if (hitIdx === 0) { sum = rest[0]; ok = true; rank = 0; }
-  else if (hitIdx > 0) { sum = rest[hitIdx]; ok = true; rank = 0.5; }
-  else if (rest.length) {
-    sum = rest[0];
-    const err = Math.abs(target - sum) / Math.max(Math.abs(sum), 0.01);
-    if (err <= 0.1) { ok = false; rank = 1; }
-    else if (anchored) { ok = false; rank = 2; }
-    else return null;
-  } else {
-    ok = true; rank = anchored ? 0 : 3;
-  }
-  let score = rank;
-  for (let i = 0; i + 1 < pieces.length; i++) score += invGroupBreak(pieces[i], pieces[i + 1]);
-  name = String(name || '').replace(/^[\s.,;:)\-–]+/, '').replace(/[\s.,;:\-–]+$/, '');
-  if (name.length < 3 || INV_UNIT_ONLY.test(name) || INV_SKIP.test(name)) return null;
-  return { name: name, qty: qty, unit: unit || '', price: price, sum: sum, ok: ok, rank: rank, score: score, start: start || 0, parts: parts || nums.length };
-}
-function parsePositionLine(line) {
-  let body = invNormalize(line).replace(/\s*(?:руб\.?|₽)\s*$/i, '');
-  const lead = /^(\d{1,4})[.)]?\s+(?=\S)/.exec(body);
-  if (lead && invCountNums(body.slice(lead[0].length)) >= 2) body = body.slice(lead[0].length);
-
-  const cands = [];
-  // 1) строка с единицей измерения: «… кол-во ед. цена [сумма …]»
-  const unitRe = new RegExp('\\s(' + INV_UNIT + ')(?=\\s|$)', 'gi');
-  const headRe = new RegExp('^(.*?)\\s+(' + INV_NUM + ')$');
-  const tailRe = new RegExp('^[\\d.,' + SEP_CLASS + ']+$');
-  let um;
-  while ((um = unitRe.exec(body)) !== null) {
-    const hm = headRe.exec(body.slice(0, um.index));
-    if (!hm) continue;
-    const tail = body.slice(um.index + um[0].length).trim();
-    if (!tail || !tailRe.test(tail)) continue;
-    invNumberSplits(tail, body.length - tail.length, 4).forEach(split => {
-      const c = invCandidate(hm[1], parseNum(hm[2]), um[1], split, true, um.index, split.length);
-      if (c) cands.push(c);
-    });
-  }
-  // 2) без единицы: последние числа — кол-во, цена, [сумма …]
-  const sm = new RegExp('\\d[\\d.,' + SEP_CLASS + ']*$').exec(body);
-  if (sm) {
-    const suffix = sm[0].replace(/[\s.,]+$/, '');
-    invNumberSplits(suffix, sm.index, 7).forEach(split => {
-      [4, 3, 2].forEach(k => {
-        if (split.length < k) return;
-        const first = split[split.length - k];
-        if (first.start === 0 || !/\s/.test(body[first.start - 1])) return;   // число должно отделяться пробелом
-        const name = body.slice(0, first.start).trim();
-        if (!name) return;
-        const c = invCandidate(name, first.value, '', split.slice(split.length - k + 1), false, first.start, k);
-        if (c) cands.push(c);
-      });
-    });
-  }
-  cands.sort((a, b) => a.score - b.score || a.parts - b.parts || a.start - b.start);
-  return cands[0] || null;
-}
-function invCleanSupplier(s) {
-  return String(s || '')
-    .replace(/\s*,?\s*(?:ИНН|КПП|ОГРН|Адрес|р\/с|БИК|тел\.?|факс|e-?mail)(?=\s|$).*$/i, '')
-    .replace(/[.,;:\-–]+$/, '').trim();
-}
-function parseInvoiceText(text) {
-  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(invNormalize).filter(Boolean);
-  const tailOnly = new RegExp('^' + INV_NUM + '(?:\\s+' + INV_UNIT + ')?\\s+' + INV_NUM + '(?:\\s+' + INV_NUM + ')*$', 'i');
-  const rows = [];
-  let skipped = 0;
-  const labelRe = /^(?:поставщик|продавец|исполнитель)\s*[:\-–]\s*(.+)$/i;
-  let supplier = '';
-  for (let i = 0; i < lines.length && !supplier; i++) {       // сначала ищем подпись «Поставщик:»
-    const pm = labelRe.exec(lines[i]);
-    if (pm) supplier = invCleanSupplier(pm[1]);
-  }
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (labelRe.test(line)) continue;
-    // реквизиты без подписи «Поставщик:»: «ООО «…» ИНН …» или «ООО «…»» + строка «ИНН …»
-    if (!supplier && /^(?:ООО|АО|ОАО|ЗАО|ПАО|ИП)\s+\S/i.test(line) &&
-        (/(?:\s|^)(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(line) || /^(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(lines[i + 1] || ''))) {
-      supplier = invCleanSupplier(line);
-      continue;
-    }
-    if (INV_SKIP.test(line)) continue;
-    if (tailOnly.test(line)) continue;                    // «12 шт. 980,00 11 760,00» — хвост без наименования
-    let c = parsePositionLine(line);
-    if (!c && i + 1 < lines.length && tailOnly.test(lines[i + 1])) {   // наименование и числа на разных строках
-      c = parsePositionLine(line + SEP_HARD + lines[i + 1]);
-      if (c) i += 1;
-    }
-    if (c) rows.push(c);
-    else if (invCountNums(line) >= 2 && /[a-zа-яё]/i.test(line)) skipped += 1;
-  }
-  return { supplier: supplier, rows: rows, skipped: skipped };
-}
-</script>
-
-<script id="ui">
 (function () {
   'use strict';
+
+  /* Ядро работает и в браузере (window.KPCore), и в Node; здесь берём
+     из него все функции расчёта и парсинга. */
+  const KP = window.KPCore || {};
+  const { CATEGORIES, DEFAULT_RULES, toCents, lineSumCents, vatFromTotalCents, fmtCents,
+    parseDisplayed, fmtQty, parseNum, isNumLike, plural, wordsToInt, detectCategory,
+    isPriority, calculate, parseInvoiceText } = KP;
 
   const DEFAULT_SUPPLIER = {
     name: 'ООО "Компания "Приоритет"',
@@ -1039,13 +56,24 @@ function parseInvoiceText(text) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
     return m ? m[3] + '.' + m[2] + '.' + m[1] : (iso || '');
   }
+  /* Хранилище: в приложении данные лежат в файле рядом с программой
+     (через IPC), в браузере — в localStorage. */
   function lsGet(key, fallback) {
-    try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); }
-    catch (e) { return fallback; }
+    try {
+      if (window.kp && window.kp.storeGet) {
+        const v = window.kp.storeGet(key);
+        return v == null ? fallback : JSON.parse(v);
+      }
+      const v = localStorage.getItem(key);
+      return v == null ? fallback : JSON.parse(v);
+    } catch (e) { return fallback; }
   }
   function lsSet(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
-    catch (e) { return false; }
+    try {
+      if (window.kp && window.kp.storeSet) return window.kp.storeSet(key, value);
+      localStorage.setItem(key, JSON.stringify(value));
+      return true;
+    } catch (e) { return false; }
   }
   function lastNumber() { const n = parseInt(lsGet(LS.last, 999), 10); return Number.isFinite(n) ? n : 999; }
   function nextNumber() { return String(lastNumber() + 1); }
@@ -1347,6 +375,25 @@ function parseInvoiceText(text) {
     setTimeout(() => $('#pdf-text').focus(), 30);
   }
   function closePdf() { $('#pdf-overlay').hidden = true; pdfTarget = null; }
+  /* Нативный выбор PDF-файла: текст извлекается в основном процессе
+     (без сторонних зависимостей) и ложится в поле для проверки. */
+  async function pickPdfFile() {
+    if (!window.kp || !window.kp.pickPdf) {
+      toast('Откройте PDF-счёт и вставьте текст вручную');
+      return;
+    }
+    const res = await window.kp.pickPdf();
+    if (res && res.canceled) return;
+    const text = (res && res.text) || '';
+    $('#pdf-text').value = text;
+    $('#pdf-info').textContent = res.filePath ? 'Файл: ' + res.filePath : '';
+    if (!text.trim()) {
+      $('#pdf-warn').textContent = 'В этом PDF нет текста — вероятно, это скан. Разобрать нельзя.';
+    } else {
+      $('#pdf-warn').textContent = '';
+      runPdfParse();
+    }
+  }
   function runPdfParse() {
     const parsed = parseInvoiceText($('#pdf-text').value);
     const bad = parsed.rows.filter(r => !r.ok).length;
@@ -2010,6 +1057,7 @@ function parseInvoiceText(text) {
 
   /* ---------- Файлы ---------- */
   function download(filename, content, mime) {
+    if (window.kp && window.kp.saveFile) { window.kp.saveFile(filename, content); return; }
     const blob = new Blob([content], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2017,18 +1065,33 @@ function parseInvoiceText(text) {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  function exportDocHtml() {
-    if (!generated) return;
-    const css = $('#doc-css').textContent;
+  function docFileName(ext) {
+    return 'КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.' + ext;
+  }
+  function buildDocHtml() {
+    if (!generated) return '';
+    const css = (typeof window.__DOC_CSS === 'string' && window.__DOC_CSS) || ($('#doc-css') ? $('#doc-css').textContent : '');
     const title = 'КП № ' + state.number + ' от ' + isoToRu(state.date);
-    const html = '<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>' + esc(title) + '</title>\n<style>\n' +
+    return '<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>' + esc(title) + '</title>\n<style>\n' +
       css + '\nbody { margin: 0; background: #eef1f5; font-family: Arial, Helvetica, sans-serif; }\n' +
       '.toolbar { max-width: 210mm; margin: 0 auto; padding: 12px 0; }\n' +
       '.toolbar button { font: bold 14px Arial, sans-serif; padding: 9px 18px; border: 0; border-radius: 8px; background: #1f4fd8; color: #fff; cursor: pointer; }\n' +
       '@media print { .toolbar { display: none !important; } body { background: #fff; } }\n' +
       '</style>\n</head>\n<body>\n<div class="toolbar"><button onclick="window.print()">Печать / Сохранить в PDF</button></div>\n' +
       $('#doc').innerHTML + '\n</body>\n</html>';
-    download('КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.html', html, 'text/html;charset=utf-8');
+  }
+  function exportDocHtml() {
+    const html = buildDocHtml();
+    if (!html) return;
+    download(docFileName('html'), html, 'text/html;charset=utf-8');
+  }
+  /* Сохранение КП в PDF без диалога печати: документ печатается в основной
+     процесс и сохраняется в файл (имя предлагается, можно поменять). */
+  function saveDocPdf() {
+    const html = buildDocHtml();
+    if (!html) return;
+    if (window.kp && window.kp.printToPdf) window.kp.printToPdf(html, docFileName('pdf'));
+    else { toast('PDF-сохранение доступно только в приложении'); }
   }
   function saveDraftFile() {
     download('КП-черновик-' + state.number + '.json', JSON.stringify(state, null, 2), 'application/json');
@@ -2140,6 +1203,10 @@ function parseInvoiceText(text) {
     if (stale && !generate(true)) return;   // не печатаем устаревший документ
     window.print();
   });
+  $('#btn-pdf').addEventListener('click', () => {
+    if (stale && !generate(true)) return;
+    saveDocPdf();
+  });
   $('#btn-download').addEventListener('click', () => {
     if (stale && !generate(true)) return;
     exportDocHtml();
@@ -2148,11 +1215,13 @@ function parseInvoiceText(text) {
     const text = checksAsText();
     if (!text) return;
     const done = () => toast('Проверка скопирована');
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    if (window.kp && window.kp.copy) window.kp.copy(text, done);
+    else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
     else fallbackCopy(text, done);
   });
   function copyText(text, okMsg) {
     const done = () => toast(okMsg || 'Скопировано');
+    if (window.kp && window.kp.copy) { window.kp.copy(text, done); return; }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
     else fallbackCopy(text, done);
   }
@@ -2195,7 +1264,8 @@ function parseInvoiceText(text) {
   $('#registry-sheet').addEventListener('click', () => {
     const url = $('#sheet-url').value.trim() || DEFAULT_SHEET_URL;
     lsSet(LS.sheetUrl, url);
-    window.open(url, '_blank', 'noopener');
+    if (window.kp && window.kp.openExternal) window.kp.openExternal(url);
+    else window.open(url, '_blank', 'noopener');
   });
   $('#registry-overlay').addEventListener('click', e => { if (e.target === $('#registry-overlay')) closeRegistry(); });
 
@@ -2204,6 +1274,7 @@ function parseInvoiceText(text) {
 
   /* Разбор PDF-счёта */
   $('#pdf-cancel').addEventListener('click', closePdf);
+  $('#pdf-pick').addEventListener('click', pickPdfFile);
   $('#pdf-parse').addEventListener('click', runPdfParse);
   $('#pdf-add').addEventListener('click', addPdfRows);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });
@@ -2225,6 +1296,3 @@ function parseInvoiceText(text) {
     else if (!$('#pdf-overlay').hidden) closePdf();
   });
 })();
-</script>
-</body>
-</html>

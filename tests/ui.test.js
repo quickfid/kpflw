@@ -1,0 +1,379 @@
+const fs = require('fs');
+const assert = require('assert');
+const { JSDOM } = require('jsdom');
+
+const html = fs.readFileSync('/home/user/kpflw/src/renderer/index.html', 'utf8');
+/* jsdom не загружает внешние <script src> — вставляем ядро и интерфейс вline */
+const _core = fs.readFileSync('/home/user/kpflw/src/renderer/core.js', 'utf8');
+const _doccss = fs.readFileSync('/home/user/kpflw/src/renderer/doc-css.js', 'utf8');
+const _ui = fs.readFileSync('/home/user/kpflw/src/renderer/app.js', 'utf8');
+const htmlInlined = html
+  .split('<script src="core.js"></script>').join('<script>' + _core + '</script>')
+  .split('<script src="doc-css.js"></script>').join('<script>' + _doccss + '</script>')
+  .split('<script src="app.js"></script>').join('<script>' + _ui + '</script>');
+
+const norm = x => String(x).replace(/\s+/g, ' ').trim();
+const readBlob = (win, blob) => new Promise((res, rej) => {
+  const r = new win.FileReader();
+  r.onload = () => res(String(r.result));
+  r.onerror = () => rej(r.error);
+  r.readAsText(blob);
+});
+
+async function boot(storage) {
+  const errors = [];
+  const dom = new JSDOM(htmlInlined, {
+    url: 'http://localhost/kp.html',
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    beforeParse(win) {
+      win.Element.prototype.scrollIntoView = function () {};
+      win.print = () => { win.__printed = (win.__printed || 0) + 1; };
+      win.URL.createObjectURL = blob => { win.__captured = blob; return 'blob:test'; };
+      win.URL.revokeObjectURL = () => {};
+      win.HTMLAnchorElement.prototype.click = function () {};
+      for (const [k, v] of Object.entries(storage || {})) win.localStorage.setItem(k, v);
+    },
+    virtualConsole: new (require('jsdom').VirtualConsole)().on('jsdomError', e => errors.push('jsdomError: ' + e.message)),
+  });
+  const win = dom.window, doc = win.document;
+  const $ = s => doc.querySelector(s);
+  const $$ = s => Array.from(doc.querySelectorAll(s));
+  const setVal = (sel, val, evt) => { const el = $(sel); el.value = val; el.dispatchEvent(new win.Event(evt || 'input', { bubbles: true })); return el; };
+  const click = sel => $(sel).click();
+  const radio = (name, val) => { const r = doc.querySelector(`input[name="${name}"][value="${val}"]`); r.checked = true; r.dispatchEvent(new win.Event('change', { bubbles: true })); };
+  const text = sel => norm($(sel).textContent);
+  const val = sel => $(sel).value;
+  const hidden = sel => $(sel).hidden;
+  const dumpStorage = () => Object.fromEntries(Object.keys(win.localStorage).map(k => [k, win.localStorage.getItem(k)]));
+  return { win, doc, $, $$, setVal, click, radio, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured };
+}
+
+let n = 0;
+const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name); };
+
+(async () => {
+  await t('empty form: no calculation, errors listed', async () => {
+    const a = await boot();
+    assert.strictEqual(a.val('#number'), '1000');
+    assert.ok(a.hidden('#preview'));
+    assert.ok(a.hidden('#doc-wrap'));
+    a.click('#btn-generate');
+    assert.ok(!a.hidden('#errors'));
+    const err = a.text('#errors');
+    for (const s of ['Покупатель', 'доставка', 'Срок поставки', 'оплаты', 'позицию']) assert.ok(err.includes(s), 'no "' + s + '" in: ' + err);
+    assert.ok(a.hidden('#preview'));
+    assert.ok(a.hidden('#doc-wrap'));
+    assert.ok(a.$('#buyer').classList.contains('invalid'));
+    assert.ok(a.$('#sec-delivery').classList.contains('section-invalid'));
+    assert.ok(a.$('#sec-invoices').classList.contains('section-invalid'));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('example: full document + checks', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    assert.strictEqual(a.val('#number'), '1000');
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#errors'), a.text('#errors'));
+    assert.ok(!a.hidden('#preview'));
+    assert.ok(!a.hidden('#doc-wrap'));
+    const NB = ' '; // text() normalises NBSP to a plain space; raw NBSP is checked separately
+    assert.strictEqual(a.text('#doc .doc-title'), 'Коммерческое предложение № 1000 от ' + a.$('#date').value.split('-').reverse().join('.'));
+    assert.ok(a.text('#doc .bank').includes('ФИЛИАЛ ПАО "БАНК УРАЛСИБ" В Г.САНКТ-ПЕТЕРБУРГ'));
+    assert.ok(a.text('#doc .bank').includes('044030706'));
+    assert.ok(a.text('#doc .bank').includes('30101810800000000706'));
+    assert.ok(a.text('#doc .bank').includes('40702810322120001587'));
+    assert.ok(a.text('#doc .parties').includes('ООО "Компания "Приоритет", ИНН 7810483172, КПП 781101001, 192148, Санкт-Петербург, Железнодорожный пр-кт, д. 40 Литер 3, тел.: (812) 449-26-12; 449-26-21; бухгалтерия 449-70-91'));
+    assert.ok(a.text('#doc .parties').includes('ООО «Ромашка»'));
+    const heads = a.$$('#doc .items thead th').map(th => th.textContent);
+    assert.deepStrictEqual(heads, ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС']);
+    const rows = a.$$('#doc .items tbody tr');
+    assert.strictEqual(rows.length, 12);
+    assert.deepStrictEqual(rows.map(tr => norm(tr.children[0].textContent)), ['1','2','3','4','5','6','7','8','9','10','11','12']);
+    assert.deepStrictEqual(rows.map(tr => norm(tr.children[1].textContent)), [
+      'Воздуховод круглый Ø315 L=1000', 'Воздуховод прямоугольный 500x300', 'Отвод круглый Ø315 90°',
+      'Переход круглый Ø315/Ø250', 'Тройник круглый Ø315', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315',
+      'Клапан обратный КО 500x300', 'Решётка вентиляционная 300x150', 'Диффузор круглый Ø200',
+      'Изоляция трубная K-FLEX ST 28x13', 'Изоляция рулонная K-FLEX AIR 10 мм',
+    ]);
+    assert.strictEqual(norm(rows[0].children[4].textContent), '1' + NB + '176,00');
+    assert.strictEqual(norm(rows[0].children[5].textContent), '14' + NB + '112,00');
+    assert.strictEqual(norm(rows[1].children[4].textContent), '1' + NB + '450,00'); // Приоритет — без наценки
+    assert.strictEqual(a.$('#doc [data-total]').textContent, '80\u00A0480,00'); // неразрывный пробел
+    assert.strictEqual(a.text('#doc [data-total]'), '80' + NB + '480,00');
+    assert.strictEqual(a.text('#doc [data-vat]'), '14' + NB + '512,79');
+    assert.strictEqual(a.text('#doc [data-words]'), 'Восемьдесят тысяч четыреста восемьдесят рублей 00 копеек');
+    assert.ok(a.text('#doc .count').includes('Всего наименований 12'));
+    assert.ok(a.text('#doc .cond').includes('Доставка: включена, стоимость — 5' + NB + '000,00 руб., до объекта: г. Москва, ул. Ленина, д. 1'));
+    assert.ok(a.text('#doc .cond').includes('Срок поставки: 10 рабочих дней с момента оплаты'));
+    assert.ok(a.text('#doc .cond').includes('Оплата: Частичная оплата: предоплата 50% в течение 3 рабочих дней с даты выставления счёта; остаток по факту поставки в течение 5 рабочих дней.'));
+    assert.ok(a.text('#doc .cond').includes('Срок действия предложения — 10 дней.'));
+    assert.strictEqual(a.$$('#doc .signs td').length, 3);
+    assert.ok(a.text('#doc .signs').includes('Руководитель Пазюк А. М.'));
+    assert.ok(a.text('#doc .signs').includes('Бухгалтер Шпак Е. В.'));
+    assert.ok(a.text('#doc .signs').includes('Менеджер Пономарев А. А.'));
+    // проверка
+    assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, a.text('#checks'));
+    const chk = a.text('#checks');
+    assert.ok(chk.includes('Позиции: 12 из 12'));
+    assert.ok(chk.includes('Сумма строк 80' + NB + '480,00 = «Итого с НДС» 80' + NB + '480,00'));
+    assert.ok(chk.includes('НДС 22%: 80' + NB + '480,00 × 22 / 122 = 14' + NB + '512,79'));
+    assert.ok(chk.includes('совпадает'));
+    assert.ok(chk.includes('Промежуточный итог с 15%: 78' + NB + '147,50 ₽ < 150 000 ₽ → пересчитали с 20%'));
+    assert.ok(chk.includes('ООО "Компания "Приоритет" — 3 поз., без наценки, 24' + NB + '500,00 ₽'));
+    assert.ok(chk.includes('ООО «ВентКомплект» — 4 поз., +20%, 23' + NB + '304,00 ₽'));
+    // номер сохранён как использованный
+    assert.strictEqual(a.text('#btn-next'), 'Новое КП № 1001 →');
+    assert.strictEqual(a.doc.title, 'КП № 1000 от ' + a.$('#date').value.split('-').reverse().join('.'));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('numbering: next KP gets 1001, survives reload', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    a.click('#btn-generate');
+    assert.strictEqual(a.val('#number'), '1000');
+    assert.strictEqual(a.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1000');
+    // «Новое КП» — следующий номер, форма чистая
+    a.click('#btn-next');
+    assert.strictEqual(a.val('#number'), '1001');
+    assert.strictEqual(a.val('#buyer'), '');
+    assert.ok(a.hidden('#preview'));
+    assert.strictEqual(a.$$('.invoice').length, 1);
+    assert.strictEqual(a.val('#date'), new Date().toISOString().slice(0, 10));
+    // перезагрузка с сохранённым черновиком — тот же номер
+    const b = await boot(a.storage());
+    assert.strictEqual(b.val('#number'), '1001');
+    assert.strictEqual(b.val('#sup-name'), 'ООО "Компания "Приоритет"');
+    // перезагрузка без черновика — следующий свободный номер
+    const c = await boot({ 'kp-assistant.lastNumber.v1': '1000' });
+    assert.strictEqual(c.val('#number'), '1001');
+    const d = await boot({ 'kp-assistant.lastNumber.v1': '1042' });
+    assert.strictEqual(d.val('#number'), '1043');
+    // счётчик не уменьшается, если ввели номер вручную меньше
+    const e = await boot({ 'kp-assistant.lastNumber.v1': '1010' });
+    e.click('#btn-example');
+    e.setVal('#number', '1005');
+    e.click('#btn-generate');
+    assert.strictEqual(e.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1010');
+    e.click('#btn-next');
+    assert.strictEqual(e.val('#number'), '1011');
+  });
+
+  await t('stale: edits after generation are flagged; print recalculates', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#stale'));
+    a.setVal('#buyer', 'ООО «Другая»');
+    assert.ok(!a.hidden('#stale'));
+    a.click('#btn-print');
+    assert.strictEqual(a.win.__printed, 1);
+    assert.ok(a.hidden('#stale'));
+    assert.ok(a.text('#doc .parties').includes('ООО «Другая»'));
+    // невалидные данные — печать блокируется
+    a.setVal('#buyer', '');
+    a.click('#btn-print');
+    assert.strictEqual(a.win.__printed, 1);
+    assert.ok(!a.hidden('#errors'));
+    assert.ok(!a.hidden('#stale'));
+  });
+
+  await t('manual rows: Enter adds row, badges, priority button', async () => {
+    const a = await boot();
+    const invId = a.$('.invoice').dataset.inv;
+    const inv = () => a.$('.invoice[data-inv="' + invId + '"]');
+    const setField = (rowEl, f, v) => { const el = rowEl.querySelector(`[data-f="${f}"]`); el.value = v; el.dispatchEvent(new a.win.Event('input', { bubbles: true })); };
+    let row = inv().querySelector('[data-row]');
+    setField(row, 'name', 'Отвод круглый Ø200');
+    assert.ok(row.querySelector('select[data-f="category"] option[value=""]').textContent.includes('Отводы'));
+    setField(row, 'qty', '2');
+    setField(row, 'unit', 'шт.');
+    setField(row, 'price', '1 000,00');
+    assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('укажите поставщика'));
+    assert.strictEqual(inv().querySelector('[data-role="meta"]').textContent, 'Позиций: 1 · Сумма по счёту: 2\u00A0000,00 ₽');
+    // Enter на последнем поле последней строки -> новая строка
+    row.querySelector('[data-f="price"]').dispatchEvent(new a.win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const rows = inv().querySelectorAll('[data-row]');
+    assert.strictEqual(rows.length, 2);
+    row = rows[1];
+    setField(row, 'name', 'Клапан обратный');
+    setField(row, 'qty', '1');
+    setField(row, 'price', '500');
+    // поставщик
+    const sup = inv().querySelector('[data-f="supplier"]');
+    sup.value = 'ООО «Приоритет-Строй»'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('наценка'));
+    sup.value = 'ООО "Компания "Приоритет"'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('без наценки'));
+    assert.strictEqual(inv().querySelector('[data-role="meta"]').textContent, 'Позиций: 2 · Сумма по счёту: 2\u00A0500,00 ₽');
+    // кнопка «Приоритет»
+    const inv2El = a.$('.invoice');
+    a.click(`[data-inv="${inv2El.dataset.inv}"] [data-act="inv-priority"]`);
+    assert.strictEqual(a.$('.invoice [data-f="supplier"]').value, 'ООО "Компания "Приоритет"');
+    // условия
+    a.setVal('#buyer', 'ООО «Ромашка»');
+    a.radio('delivery-included', 'no');
+    assert.ok(a.hidden('#f-delivery-cost'));
+    a.setVal('#delivery-term', '5 дней');
+    a.setVal('#payment-type', 'postpay', 'change');
+    assert.ok(a.hidden('#f-payment-percent'));
+    a.setVal('#payment-term', 'в течение 3 дней');
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#errors'), a.text('#errors'));
+    const rowsDoc = a.$$('#doc .items tbody tr');
+    assert.strictEqual(rowsDoc.length, 2);
+    assert.strictEqual(norm(rowsDoc[0].children[1].textContent), 'Отвод круглый Ø200');
+    assert.strictEqual(norm(rowsDoc[0].children[4].textContent), '1 000,00');
+    assert.strictEqual(norm(rowsDoc[1].children[4].textContent), '500,00');
+    assert.strictEqual(a.text('#doc [data-total]'), '2 500,00');
+    assert.strictEqual(a.text('#doc [data-total]'), '2 500,00');
+    assert.ok(a.text('#doc .cond').includes('Доставка: не включена'));
+    assert.ok(a.text('#doc .cond').includes('Оплата: Оплата по факту поставки в течение 3 дней.'));
+    assert.ok(a.text('#checks').includes('Наценка не применяется'));
+  });
+
+  await t('paste from Excel: dialog + direct Ctrl+V', async () => {
+    const a = await boot();
+    a.click('[data-act="inv-add"]');
+    assert.strictEqual(a.$$('.invoice').length, 2);
+    const inv = a.$$('.invoice')[1];
+    const invId = inv.dataset.inv;
+    a.click(`[data-inv="${invId}"] [data-act="inv-paste"]`);
+    assert.ok(!a.hidden('#paste-overlay'));
+    const tsv = [
+      '№\tНаименование\tКол-во\tЕд. изм.\tЦена',
+      '1\tВоздуховод круглый Ø315\t12\tшт.\t980,00',
+      '2\tОтвод круглый Ø315\t6\tшт.\t620,00',
+      '3\tТройник\t2\tшт.\t1 234,56',
+      '4\tБез цены\t1\tшт.\t',
+    ].join('\n');
+    a.setVal('#paste-text', tsv);
+    assert.strictEqual(a.text('#paste-info'), 'Распознано строк: 3, пропущено: 1');
+    a.click('#paste-ok');
+    assert.ok(a.hidden('#paste-overlay'));
+    const rows = a.$$(`[data-inv="${invId}"] [data-row]`);
+    assert.strictEqual(rows.length, 3);
+    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="name"]').value), ['Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Тройник']);
+    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="qty"]').value), ['12', '6', '2']);
+    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="unit"]').value), ['шт.', 'шт.', 'шт.']);
+    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="price"]').value), ['980', '620', '1234.56']);
+    // без заголовков, 3 столбца, разделитель — точка с запятой
+    a.click(`[data-inv="${invId}"] [data-act="inv-paste"]`);
+    a.setVal('#paste-text', 'Клапан обратный;4;1500,50\nРешётка 300x150;8;450');
+    assert.strictEqual(a.text('#paste-info'), 'Распознано строк: 2');
+    a.click('#paste-ok');
+    assert.strictEqual(a.$$(`[data-inv="${invId}"] [data-row]`).length, 5);
+    // прямой Ctrl+V в поле «Наименование»
+    const target = a.$$(`[data-inv="${invId}"] [data-row]`)[4];
+    const nameInput = target.querySelector('[data-f="name"]');
+    const ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: () => 'Шумоглушитель ГТК 315\t1\tшт.\t7 800,00\nДроссель-клапан Ø315\t3\tшт.\t1 150,00' };
+    nameInput.dispatchEvent(ev);
+    assert.ok(ev.defaultPrevented);
+    const all = a.$$(`[data-inv="${invId}"] [data-row]`);
+    assert.strictEqual(all.length, 7);
+    // строка не пустая — новые позиции вставляются после неё
+    assert.deepStrictEqual(all.slice(4).map(r => r.querySelector('[data-f="name"]').value), ['Решётка 300x150', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315']);
+    assert.deepStrictEqual(all.slice(5).map(r => r.querySelector('[data-f="price"]').value), ['7800', '1150']);
+    // проверка: 7 позиций, сортировка по категориям
+    const sup = a.$(`[data-inv="${invId}"] [data-f="supplier"]`);
+    sup.value = 'ООО «ВентКомплект»'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    a.setVal('#buyer', 'ООО «Ромашка»');
+    a.radio('delivery-included', 'yes');
+    a.setVal('#delivery-cost', '3 000,00');
+    a.setVal('#delivery-where', 'г. Псков');
+    a.setVal('#delivery-term', '7 дней');
+    a.setVal('#payment-type', 'prepay', 'change');
+    assert.strictEqual(a.$('#payment-percent').value, '100');
+    a.setVal('#payment-term', 'в течение 2 дней');
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#errors'), a.text('#errors'));
+    assert.deepStrictEqual(a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent)), [
+      'Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Тройник', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315',
+      'Клапан обратный', 'Решётка 300x150',
+    ]);
+    assert.ok(a.text('#doc .cond').includes('Доставка: включена, стоимость — 3 000,00 руб., до объекта: г. Псков'));
+    assert.ok(a.text('#doc .cond').includes('Оплата: Предоплата 100% в течение 2 дней.'));
+    assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, a.text('#checks'));
+  });
+
+  await t('delivery as a table line + manual category', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // доставка отдельной строкой
+    a.click('#delivery-line');
+    a.click('#btn-generate');
+    const rows = a.$$('#doc .items tbody tr');
+    assert.strictEqual(rows.length, 13);
+    assert.strictEqual(norm(rows[12].children[1].textContent), 'Доставка');
+    assert.strictEqual(norm(rows[12].children[2].textContent), '1');
+    assert.strictEqual(norm(rows[12].children[4].textContent), '5 000,00');
+    assert.strictEqual(a.text('#doc [data-total]'), '85 480,00');
+    assert.ok(a.text('#doc .cond').includes('стоимость — 5 000,00 руб. (указана в таблице)'));
+    assert.ok(a.text('#checks').includes('Позиции: 13 из 13'));
+    assert.ok(a.text('#checks').includes('Доставка — 5 000,00 ₽'));
+    // ручная категория: «Шумоглушитель» -> «Прочее» (в конец)
+    const inv = a.$$('.invoice')[2];
+    const row = Array.from(inv.querySelectorAll('[data-row]')).find(r => r.querySelector('[data-f="name"]').value.includes('Шумоглушитель'));
+    const sel = row.querySelector('select[data-f="category"]');
+    sel.value = '12'; sel.dispatchEvent(new a.win.Event('change', { bubbles: true }));
+    a.click('#btn-generate');
+    const names = a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent));
+    assert.strictEqual(names[11], 'Шумоглушитель ГТК 315');
+    assert.strictEqual(names[12], 'Доставка');
+  });
+
+  await t('export standalone HTML', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    a.click('#btn-generate');
+    a.click('#btn-download');
+    const blob = a.getCaptured();
+    assert.ok(blob, 'no blob captured');
+    const out = await readBlob(a.win, blob);
+    assert.ok(out.startsWith('<!DOCTYPE html>'));
+    assert.ok(out.includes('<title>КП № 1000 от '));
+    assert.ok(out.includes('Печать / Сохранить в PDF'));
+    assert.ok(out.includes('Коммерческое предложение № 1000'));
+    assert.ok(out.includes('@page { size: A4'));
+    assert.ok(!out.includes('id="editor"'));
+    // и этот файл — самодостаточный: в нём нет внешних ссылок
+    assert.ok(!/<script|<link|https?:\/\//.test(out));
+    // черновик
+    a.click('#btn-save');
+    const draft = JSON.parse(await readBlob(a.win, a.getCaptured()));
+    assert.strictEqual(draft.invoices.length, 3);
+    assert.strictEqual(draft.number, '1000');
+  });
+
+  await t('draft autosave + restore', async () => {
+    const a = await boot();
+    a.setVal('#buyer', 'ООО «Тест»');
+    a.radio('delivery-included', 'no');
+    a.setVal('#delivery-term', '3 дня');
+    a.setVal('#payment-type', 'postpay', 'change');
+    a.setVal('#payment-term', 'сразу');
+    a.setVal('#sup-phone', '123-45-67');
+    a.click('[data-act="inv-add"]');
+    const sup = a.$$('.invoice')[1].querySelector('[data-f="supplier"]');
+    sup.value = 'ООО «Поставщик 2»'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 500));
+    assert.ok(a.text('#autosave-note').includes('сохранён'));
+    const b = await boot(a.storage());
+    assert.strictEqual(b.val('#buyer'), 'ООО «Тест»');
+    assert.strictEqual(b.val('#payment-type'), 'postpay');
+    assert.ok(b.$('input[name="delivery-included"][value="no"]').checked);
+    assert.ok(b.hidden('#f-delivery-cost'));
+    assert.strictEqual(b.val('#sup-phone'), '123-45-67');
+    assert.strictEqual(b.$$('.invoice').length, 2);
+    assert.strictEqual(b.$$('.invoice')[1].querySelector('[data-f="supplier"]').value, 'ООО «Поставщик 2»');
+    // битый черновик — приложение всё равно открывается
+    const c = await boot({ 'kp-assistant.draft.v1': '{oops' });
+    assert.strictEqual(c.val('#number'), '1000');
+    assert.deepStrictEqual(c.errors, []);
+  });
+
+  console.log('\nALL UI TESTS PASSED (' + n + ')');
+})().catch(e => { console.error(e); process.exit(1); });

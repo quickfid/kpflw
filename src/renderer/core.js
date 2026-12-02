@@ -1,0 +1,506 @@
+/* =====================================================================
+   Ядро: расчёт, категории, сортировка, форматирование, сумма прописью,
+   разбор текста счёта. Не обращается к странице: работает и в браузере
+   (window.KPCore), и в Node (require) — поэтому тестируется без браузера.
+   ===================================================================== */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.KPCore = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+/* =====================================================================
+   Ядро: расчёт, категории, сортировка, форматирование, сумма прописью.
+   Чистые функции без обращения к странице.
+   ===================================================================== */
+
+const CATEGORIES = [
+  'Воздуховоды круглые',
+  'Воздуховоды прямоугольные',
+  'Отводы',
+  'Переходы',
+  'Тройники',
+  'Шумоглушители',
+  'Дроссель-клапаны',
+  'Клапаны',
+  'Решётки',
+  'Диффузоры',
+  'Изоляция трубная',
+  'Изоляция рулонная',
+  'Прочее',
+];
+const THRESHOLD_CENTS = 15000000;   // 150 000,00 ₽
+const MARKUP_DEFAULT = 15;          // % для поставщиков, кроме «Компании Приоритет»
+const MARKUP_ALT = 20;              // % при пересчёте, если итог с 15% меньше порога
+const VAT_RATE = 22;                // НДС, %
+/* Правила расчёта можно менять в настройках — это значения по умолчанию */
+const DEFAULT_RULES = { markup: MARKUP_DEFAULT, markupAlt: MARKUP_ALT, thresholdCents: THRESHOLD_CENTS, vat: VAT_RATE };
+
+/* ---------- Деньги в копейках (целые), округление «половина вверх» ---------- */
+function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
+function toCents(n) { return Math.round((Number(n) + Number.EPSILON) * 100); }
+function markupCents(baseCents, pct) { return Math.floor(baseCents * (100 + pct) / 100 + 0.5 + 1e-9); }
+function lineSumCents(priceCents, qty) { return Math.floor(priceCents * qty + 0.5 + 1e-9); }
+function vatFromTotalCents(totalCents, rate) {
+  const r = rate == null ? VAT_RATE : Number(rate);
+  if (!(r > 0)) return 0;
+  const den = 100 + r;
+  return Math.floor((totalCents * r * 2 + den) / (2 * den));
+}
+
+/* ---------- Форматирование: 1 234,56 ---------- */
+function fmtCents(cents) {
+  const neg = cents < 0;
+  const abs = Math.abs(Math.round(cents));
+  const rub = Math.floor(abs / 100);
+  const kop = abs % 100;
+  const rubStr = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+  return (neg ? '−' : '') + rubStr + ',' + String(kop).padStart(2, '0');
+}
+function parseDisplayed(str) {
+  const s = String(str || '').replace(/[\s\u00A0\u202F]/g, '').replace(',', '.');
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+}
+function fmtQty(q) {
+  if (!Number.isFinite(q)) return '';
+  return String(Math.round(q * 1000) / 1000).replace('.', ',');
+}
+function parseNum(v) {
+  if (typeof v === 'number') return v;
+  let s = String(v == null ? '' : v).replace(/[\s\u00A0\u202F]/g, '').replace(/(?:руб\.?|₽|р\.)$/i, '');
+  if (!s) return NaN;
+  const commas = (s.match(/,/g) || []).length;
+  const dots = (s.match(/\./g) || []).length;
+  if (commas && dots) {
+    s = s.lastIndexOf(',') > s.lastIndexOf('.')
+      ? s.replace(/\./g, '').replace(',', '.')
+      : s.replace(/,/g, '');
+  } else if (commas > 1) {
+    s = s.replace(/,/g, '');
+  } else if (dots > 1) {
+    s = s.replace(/\./g, '');
+  } else if (commas === 1) {
+    s = s.replace(',', '.');
+  }
+  return Number(s);
+}
+function isNumLike(v) {
+  const s = String(v == null ? '' : v).trim();
+  return s !== '' && Number.isFinite(parseNum(s));
+}
+
+/* ---------- Сумма прописью ---------- */
+const W_ONES_M = ['', 'один', 'два', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
+const W_ONES_F = ['', 'одна', 'две', 'три', 'четыре', 'пять', 'шесть', 'семь', 'восемь', 'девять'];
+const W_TEENS = ['десять', 'одиннадцать', 'двенадцать', 'тринадцать', 'четырнадцать', 'пятнадцать',
+  'шестнадцать', 'семнадцать', 'восемнадцать', 'девятнадцать'];
+const W_TENS = ['', '', 'двадцать', 'тридцать', 'сорок', 'пятьдесят', 'шестьдесят', 'семьдесят', 'восемьдесят', 'девяносто'];
+const W_HUND = ['', 'сто', 'двести', 'триста', 'четыреста', 'пятьсот', 'шестьсот', 'семьсот', 'восемьсот', 'девятьсот'];
+
+function plural(n, one, two, five) {
+  const a = Math.abs(n) % 100;
+  const b = a % 10;
+  if (a > 10 && a < 20) return five;
+  if (b > 1 && b < 5) return two;
+  if (b === 1) return one;
+  return five;
+}
+function tripletToWords(n, female) {
+  const out = [];
+  const h = Math.floor(n / 100) % 10;
+  const t = Math.floor(n / 10) % 10;
+  const u = n % 10;
+  if (h) out.push(W_HUND[h]);
+  if (t === 1) out.push(W_TEENS[u]);
+  else {
+    if (t) out.push(W_TENS[t]);
+    if (u) out.push((female ? W_ONES_F : W_ONES_M)[u]);
+  }
+  return out.join(' ');
+}
+function intToWords(n) {
+  if (n === 0) return 'ноль';
+  const parts = [];
+  const millions = Math.floor(n / 1e6);
+  const thousands = Math.floor(n / 1e3) % 1000;
+  const rest = n % 1000;
+  if (millions) parts.push(tripletToWords(millions, false), plural(millions, 'миллион', 'миллиона', 'миллионов'));
+  if (thousands) parts.push(tripletToWords(thousands, true), plural(thousands, 'тысяча', 'тысячи', 'тысяч'));
+  if (rest) parts.push(tripletToWords(rest, false));
+  return parts.join(' ');
+}
+function moneyToWords(totalCents) {
+  const rub = Math.floor(totalCents / 100);
+  const kop = totalCents % 100;
+  const rubWords = intToWords(rub);
+  const rubWord = plural(rub, 'рубль', 'рубля', 'рублей');
+  const kopWord = plural(kop, 'копейка', 'копейки', 'копеек');
+  const kopStr = String(kop).padStart(2, '0');
+  return {
+    rub, kop, rubWord, kopWord, kopStr,
+    text: rubWords.charAt(0).toUpperCase() + rubWords.slice(1) + ' ' + rubWord + ' ' + kopStr + ' ' + kopWord,
+  };
+}
+/* Обратный разбор прописи — для самопроверки */
+function wordsToInt(words) {
+  const map = { 'ноль': 0 };
+  W_ONES_M.forEach((w, i) => { if (w) map[w] = i; });
+  W_ONES_F.forEach((w, i) => { if (w && !(w in map)) map[w] = i; });
+  W_TEENS.forEach((w, i) => { map[w] = 10 + i; });
+  W_TENS.forEach((w, i) => { if (w) map[w] = i * 10; });
+  W_HUND.forEach((w, i) => { if (w) map[w] = i * 100; });
+  let total = 0, cur = 0, seen = false;
+  for (const raw of String(words || '').toLowerCase().split(/\s+/)) {
+    const w = raw.trim();
+    if (!w) continue;
+    if (w in map) { cur += map[w]; seen = true; }
+    else if (/^тысяч/.test(w)) { total += cur * 1000; cur = 0; seen = true; }
+    else if (/^миллион/.test(w)) { total += cur * 1e6; cur = 0; seen = true; }
+    else return null;
+  }
+  return seen ? total + cur : null;
+}
+
+/* ---------- Категории ---------- */
+function detectCategory(name) {
+  const s = String(name || '').toLowerCase().replace(/ё/g, 'е');
+  if (!s.trim()) return 12;
+  if (/дроссел/.test(s)) return 6;                                         // раньше «клапанов»
+  if (/шумоглуш|глушител/.test(s)) return 5;
+  if (/воздуховод|(^|\s)труб[аы](\s|$)|спиральн/.test(s)) {
+    if (/прямоуг/.test(s) || (/\d\s*[xх×*]\s*\d/.test(s) && !/кругл|ø/.test(s))) return 1;
+    if (/кругл|ø|ф\s*\d|d\s*=\s*\d|диаметр|спиральн/.test(s)) return 0;
+  }
+  if (/отвод/.test(s)) return 2;
+  if (/переход/.test(s)) return 3;
+  if (/тройник/.test(s)) return 4;
+  if (/клапан|кву|квк/.test(s)) return 7;
+  if (/решетк|решетчат/.test(s)) return 8;
+  if (/диффузор|дифузор|анемостат/.test(s)) return 9;
+  if (/рулон|изолон|пенофол/.test(s)) return 11;
+  if (/изоляц|изолир|каучук|k-?flex|к-флекс|энергофлекс|трубк/.test(s) &&
+      /труб|трубк|(^|\s)st(\s|$)|эко|air/.test(s)) return 10;
+  return 12;
+}
+
+/* ---------- Сортировка по типоразмеру ---------- */
+function sizeKey(name) {
+  const s = String(name || '').toLowerCase().replace(/,/g, '.');
+  return (s.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+}
+function compareItems(a, b) {
+  if (!!a.last !== !!b.last) return a.last ? 1 : -1;
+  if (a.category !== b.category) return a.category - b.category;
+  const ka = sizeKey(a.name), kb = sizeKey(b.name);
+  if (!ka.length && !kb.length) return a.name.localeCompare(b.name, 'ru', { numeric: true });
+  if (!ka.length) return 1;
+  if (!kb.length) return -1;
+  const len = Math.min(ka.length, kb.length);
+  for (let i = 0; i < len; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+  if (ka.length !== kb.length) return ka.length - kb.length;
+  return a.name.localeCompare(b.name, 'ru', { numeric: true });
+}
+
+/* ---------- «Компания Приоритет» ---------- */
+function normName(s) {
+  return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'()\s.,\-]+/g, ' ').trim();
+}
+function isPriority(supplier) {
+  const raw = String(supplier || '');
+  if (/7810483172/.test(raw)) return true;                       // ИНН «Компании Приоритет»
+  const n = normName(raw);
+  if (/(^|\s)компания приоритет(\s|$)/.test(n)) return true;
+  const core = n.replace(/^(ооо|оао|зао|пао|ип)\s+/, '').replace(/^компания\s+/, '');
+  return core === 'приоритет';
+}
+
+/* ---------- Расчёт КП ---------- */
+function calculate(model, rules) {
+  const R = Object.assign({}, DEFAULT_RULES, rules || {});
+  const items = [];
+  const invoiceIdx = new Set();
+  (model.invoices || []).forEach((inv, ii) => {
+    const supplier = String(inv.supplier || '').trim();
+    const priority = isPriority(supplier);
+    (inv.rows || []).forEach((r, ri) => {
+      const name = String(r.name || '').trim();
+      if (!name && !r.qty && !r.price && !r.unit) return;        // пустая строка
+      invoiceIdx.add(ii);
+      items.push({
+        origin: 'invoice', invIndex: ii, rowIndex: ri,
+        supplier, priority, fixed: !!r.fixed, last: false,
+        name, qty: Number(r.qty), unit: String(r.unit || '').trim(),
+        baseCents: toCents(r.price),
+        category: (r.category === '' || r.category == null) ? detectCategory(name) : Number(r.category),
+      });
+    });
+  });
+  const sourceRows = items.length;
+  const dl = model.deliveryLine;
+  if (dl && Number(dl.cost) > 0) {
+    items.push({
+      origin: 'delivery', supplier: '', priority: false, fixed: true, last: true,
+      name: String(dl.name || 'Доставка'), qty: 1, unit: 'усл.',
+      baseCents: toCents(dl.cost), category: CATEGORIES.length - 1,
+    });
+  }
+
+  const priceAt = pct => items.map(it => (it.fixed || it.priority) ? it.baseCents : markupCents(it.baseCents, pct));
+  const sumAt = prices => items.map((it, i) => lineSumCents(prices[i], it.qty));
+  const totalOf = sums => sums.reduce((a, b) => a + b, 0);
+
+  // Шаг 1: всё КП с базовой наценкой («Приоритет» — без изменений)
+  const pBase = priceAt(R.markup);
+  const sBase = sumAt(pBase);
+  const total15 = totalOf(sBase);
+
+  // Шаг 2: порог, пересчёт один раз
+  const useAlt = total15 < R.thresholdCents;
+  const pct = useAlt ? R.markupAlt : R.markup;
+  const prices = useAlt ? priceAt(R.markupAlt) : pBase;
+  const sums = useAlt ? sumAt(prices) : sBase;
+  items.forEach((it, i) => { it.priceCents = prices[i]; it.sumCents = sums[i]; });
+
+  // разбивка по поставщикам — в порядке счетов
+  const bySupplier = [];
+  const map = new Map();
+  items.forEach(it => {
+    if (it.origin !== 'invoice') return;
+    if (!map.has(it.supplier)) {
+      const g = { supplier: it.supplier, priority: it.priority, count: 0, baseCents: 0, finalCents: 0 };
+      map.set(it.supplier, g); bySupplier.push(g);
+    }
+    const g = map.get(it.supplier);
+    g.count += 1;
+    g.baseCents += lineSumCents(it.baseCents, it.qty);
+    g.finalCents += it.sumCents;
+  });
+
+  items.sort(compareItems);
+  items.forEach((it, i) => { it.no = i + 1; });
+
+  const totalCents = totalOf(sums);
+
+  return {
+    items, sourceRows, expectedCount: sourceRows + (items.length - sourceRows),
+    invoiceCount: invoiceIdx.size,
+    count: items.length,
+    totalCents, total15Cents: total15, vatCents: vatFromTotalCents(totalCents, R.vat),
+    pct, useAlt, bySupplier, rules: R,
+    hasMarkupItems: items.some(it => !it.fixed && !it.priority),
+    words: moneyToWords(totalCents),
+  };
+}
+
+/* =====================================================================
+   Разбор текста счёта без ИИ: ищем строки вида
+   «наименование … кол-во [ед.] цена [сумма]» и сверяем кол-во × цену с суммой.
+   ===================================================================== */
+const SEP_GROUP = '\u00A0';   // неразрывный пробел — разделитель тысяч внутри числа
+const SEP_HARD = '\u2007';    // табуляция или два пробела — граница столбцов
+const SEP_CLASS = ' \\u00A0\\u2007';   // эти же разделители внутри набора символов RegExp
+const SEP_ONE = new RegExp('^[' + SEP_CLASS + ']$');
+const INV_NUM = '(?:\\d{1,3}(?:[ \\u00A0]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+const INV_UNIT = '(?:шт|м2|м²|м3|м³|мм|см|м|кг|г|т|л|компл|усл|ед|пог\\.? м|рул|упак|пар|м/п|м\\.п\\.?|кв\\.? м)\\.?';
+const INV_SKIP = /^(итого|всего|в том числе|ндс|сумма|к оплате|руководител|главный бухгалтер|менеджер|поставщик|покупатель|заказчик|грузополучатель|получатель|основание|комментар|банк|бик|инн|кпп|р\/с|к\/с|адрес|тел|факс|e-?mail|сайт|www|договор|счет|счёт|оплата|условия|гарантия|срок|подпис|печать)/i;
+const INV_UNIT_ONLY = /^(?:шт|м2|м²|м3|м³|мм|см|м|кг|г|т|л|компл|усл|ед|рул|упак|пар)\.?$/i;
+
+/* Пробелы в строке счёта: одиночный пробел неоднозначен (может быть и тысячным разделителем, и границей столбцов),
+   неразрывный пробел — тысячный разделитель, табуляция или два пробела — граница столбцов */
+function invNormalize(line) {
+  return String(line || '')
+    .replace(/[\u202F\u2009]/g, SEP_GROUP)
+    .replace(/\t/g, SEP_HARD)
+    .replace(/ {2,}/g, SEP_HARD)
+    .replace(/ +/g, ' ')
+    .trim();
+}
+/* Все разбиения строки чисел на отдельные числа: пробел может быть разделителем тысяч или чисел */
+function invNumberSplits(str, offset, maxParts) {
+  const out = [];
+  const parts = [];
+  const re = new RegExp('^' + INV_NUM + '$');
+  const n = str.length;
+  (function rec(pos) {
+    if (pos >= n) { if (parts.length) out.push(parts.slice()); return; }
+    if (parts.length >= maxParts) return;
+    for (let end = pos + 1; end <= n; end++) {
+      if (end < n && !SEP_ONE.test(str[end])) continue;
+      const piece = str.slice(pos, end);
+      if (!re.test(piece)) continue;
+      parts.push({ raw: piece, value: parseNum(piece), start: offset + pos, end: offset + end, sep: end < n ? str[end] : '' });
+      rec(end + 1);
+      parts.pop();
+    }
+  })(0);
+  return out;
+}
+function invCountNums(str) {
+  const m = String(str).match(new RegExp(INV_NUM, 'g'));
+  return m ? m.length : 0;
+}
+/* Штраф за «разрыв» тысячной группы: «3 200,00» — это 3 200,00, а не «3» и «200,00».
+   Граница столбцов (табуляция, два пробела) числом не считается; между кол-вом и ценой разрыв не штрафуется. */
+function invGroupBreak(a, b) {
+  if (a.sep === SEP_HARD) return 0;
+  if (/[.,]/.test(a.raw) || a.raw.length > 3) return 0;
+  if (!/^\d{3}(?:[.,]|$)/.test(b.raw)) return 0;
+  return a.sep === SEP_GROUP ? 1.5 : 0.8;
+}
+/* Кандидат на позицию. rank: 0 — сумма сошлась, 0.5 — сошлась не первым числом, 1 — расхождение до 10%,
+   2 — сошлось плохо, 3 — суммы нет. score = rank + штраф за разорванные тысячные группы */
+function invCandidate(name, qty, unit, pieces, anchored, start, parts) {
+  if (!(qty > 0) || !pieces.length || pieces.length > 4) return null;
+  const nums = pieces.map(x => x.value);
+  const price = nums[0];
+  if (!(price >= 0)) return null;
+  const rest = nums.slice(1);
+  const target = qty * price;
+  let sum = null, ok = false, rank;
+  const hitIdx = rest.findIndex(v => Math.abs(v - target) <= 0.02);
+  if (hitIdx === 0) { sum = rest[0]; ok = true; rank = 0; }
+  else if (hitIdx > 0) { sum = rest[hitIdx]; ok = true; rank = 0.5; }
+  else if (rest.length) {
+    sum = rest[0];
+    const err = Math.abs(target - sum) / Math.max(Math.abs(sum), 0.01);
+    if (err <= 0.1) { ok = false; rank = 1; }
+    else if (anchored) { ok = false; rank = 2; }
+    else return null;
+  } else {
+    ok = true; rank = anchored ? 0 : 3;
+  }
+  let score = rank;
+  for (let i = 0; i + 1 < pieces.length; i++) score += invGroupBreak(pieces[i], pieces[i + 1]);
+  name = String(name || '').replace(/^[\s.,;:)\-–]+/, '').replace(/[\s.,;:\-–]+$/, '');
+  if (name.length < 3 || INV_UNIT_ONLY.test(name) || INV_SKIP.test(name)) return null;
+  return { name: name, qty: qty, unit: unit || '', price: price, sum: sum, ok: ok, rank: rank, score: score, start: start || 0, parts: parts || nums.length };
+}
+function parsePositionLine(line) {
+  let body = invNormalize(line).replace(/\s*(?:руб\.?|₽)\s*$/i, '');
+  const lead = /^(\d{1,4})[.)]?\s+(?=\S)/.exec(body);
+  if (lead && invCountNums(body.slice(lead[0].length)) >= 2) body = body.slice(lead[0].length);
+
+  const cands = [];
+  // 1) строка с единицей измерения: «… кол-во ед. цена [сумма …]»
+  const unitRe = new RegExp('\\s(' + INV_UNIT + ')(?=\\s|$)', 'gi');
+  const headRe = new RegExp('^(.*?)\\s+(' + INV_NUM + ')$');
+  const tailRe = new RegExp('^[\\d.,' + SEP_CLASS + ']+$');
+  let um;
+  while ((um = unitRe.exec(body)) !== null) {
+    const hm = headRe.exec(body.slice(0, um.index));
+    if (!hm) continue;
+    const tail = body.slice(um.index + um[0].length).trim();
+    if (!tail || !tailRe.test(tail)) continue;
+    invNumberSplits(tail, body.length - tail.length, 4).forEach(split => {
+      const c = invCandidate(hm[1], parseNum(hm[2]), um[1], split, true, um.index, split.length);
+      if (c) cands.push(c);
+    });
+  }
+  // 2) без единицы: последние числа — кол-во, цена, [сумма …]
+  const sm = new RegExp('\\d[\\d.,' + SEP_CLASS + ']*$').exec(body);
+  if (sm) {
+    const suffix = sm[0].replace(/[\s.,]+$/, '');
+    invNumberSplits(suffix, sm.index, 7).forEach(split => {
+      [4, 3, 2].forEach(k => {
+        if (split.length < k) return;
+        const first = split[split.length - k];
+        if (first.start === 0 || !/\s/.test(body[first.start - 1])) return;   // число должно отделяться пробелом
+        const name = body.slice(0, first.start).trim();
+        if (!name) return;
+        const c = invCandidate(name, first.value, '', split.slice(split.length - k + 1), false, first.start, k);
+        if (c) cands.push(c);
+      });
+    });
+  }
+  cands.sort((a, b) => a.score - b.score || a.parts - b.parts || a.start - b.start);
+  return cands[0] || null;
+}
+function invCleanSupplier(s) {
+  return String(s || '')
+    .replace(/\s*,?\s*(?:ИНН|КПП|ОГРН|Адрес|р\/с|БИК|тел\.?|факс|e-?mail)(?=\s|$).*$/i, '')
+    .replace(/[.,;:\-–]+$/, '').trim();
+}
+function parseInvoiceText(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(invNormalize).filter(Boolean);
+  const tailOnly = new RegExp('^' + INV_NUM + '(?:\\s+' + INV_UNIT + ')?\\s+' + INV_NUM + '(?:\\s+' + INV_NUM + ')*$', 'i');
+  const rows = [];
+  let skipped = 0;
+  const labelRe = /^(?:поставщик|продавец|исполнитель)\s*[:\-–]\s*(.+)$/i;
+  let supplier = '';
+  for (let i = 0; i < lines.length && !supplier; i++) {       // сначала ищем подпись «Поставщик:»
+    const pm = labelRe.exec(lines[i]);
+    if (pm) supplier = invCleanSupplier(pm[1]);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (labelRe.test(line)) continue;
+    // реквизиты без подписи «Поставщик:»: «ООО «…» ИНН …» или «ООО «…»» + строка «ИНН …»
+    if (!supplier && /^(?:ООО|АО|ОАО|ЗАО|ПАО|ИП)\s+\S/i.test(line) &&
+        (/(?:\s|^)(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(line) || /^(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(lines[i + 1] || ''))) {
+      supplier = invCleanSupplier(line);
+      continue;
+    }
+    if (INV_SKIP.test(line)) continue;
+    if (tailOnly.test(line)) continue;                    // «12 шт. 980,00 11 760,00» — хвост без наименования
+    let c = parsePositionLine(line);
+    if (!c && i + 1 < lines.length && tailOnly.test(lines[i + 1])) {   // наименование и числа на разных строках
+      c = parsePositionLine(line + SEP_HARD + lines[i + 1]);
+      if (c) i += 1;
+    }
+    if (c) rows.push(c);
+    else if (invCountNums(line) >= 2 && /[a-zа-яё]/i.test(line)) skipped += 1;
+  }
+  return { supplier: supplier, rows: rows, skipped: skipped };
+}
+  return {
+    CATEGORIES,
+    THRESHOLD_CENTS,
+    MARKUP_DEFAULT,
+    MARKUP_ALT,
+    VAT_RATE,
+    DEFAULT_RULES,
+    round2,
+    toCents,
+    markupCents,
+    lineSumCents,
+    vatFromTotalCents,
+    fmtCents,
+    parseDisplayed,
+    fmtQty,
+    parseNum,
+    isNumLike,
+    W_ONES_M,
+    W_ONES_F,
+    W_TEENS,
+    W_TENS,
+    W_HUND,
+    plural,
+    tripletToWords,
+    intToWords,
+    moneyToWords,
+    wordsToInt,
+    detectCategory,
+    sizeKey,
+    compareItems,
+    normName,
+    isPriority,
+    calculate,
+    SEP_GROUP,
+    SEP_HARD,
+    SEP_CLASS,
+    SEP_ONE,
+    INV_NUM,
+    INV_UNIT,
+    INV_SKIP,
+    INV_UNIT_ONLY,
+    invNormalize,
+    invNumberSplits,
+    invCountNums,
+    invGroupBreak,
+    invCandidate,
+    parsePositionLine,
+    invCleanSupplier,
+    parseInvoiceText,
+  };
+});

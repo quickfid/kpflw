@@ -1,0 +1,15 @@
+/* =====================================================================
+   Preload: единственный мост между интерфейсом и основным процессом.
+   Интерфейс видит только эти методы через window.kp.
+   ===================================================================== */
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('kp', {
+  storeGet: (key) => ipcRenderer.invoke('store:get', key),
+  storeSet: (key, value) => ipcRenderer.invoke('store:set', key, value),
+  saveFile: (filename, content) => ipcRenderer.invoke('save-file', filename, content),
+  pickPdf: () => ipcRenderer.invoke('pick-pdf'),
+  printToPdf: (html, suggestedName) => ipcRenderer.invoke('print-to-pdf', html, suggestedName),
+  copy: (text, done) => ipcRenderer.invoke('copy-text', text).then((ok) => { if (done) done(); }, () => { if (done) done(); }),
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+});
