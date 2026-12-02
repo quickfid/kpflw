@@ -381,6 +381,149 @@ function crc32(buf) {
   return (~c) >>> 0;
 }
 
+/* =====================================================================
+   Чтение XLSX (Excel): распаковка zip + разбор XML.
+   Без сторонних зависимостей. Возвращает массив рядов, каждый ряд —
+   массив значений клеток (строки/числа/пустое).
+   ===================================================================== */
+const zlib = require('zlib');
+
+function readZip(buf) {
+  // Сканируем локальные заголовки файлов (подходит для большинства zip)
+  // Локальный заголовок: sig(4) ver(2) flags(2) method(2) time(2) date(2)
+  //   crc(4) compSize(4) uncompSize(4) nameLen(2) extraLen(2) name...
+  const files = new Map();
+  let i = 0;
+  while (i + 4 <= buf.length) {
+    if (buf.readUInt32LE(i) !== 0x04034b50) break;       // local file header
+    const method = buf.readUInt16LE(i + 8);
+    const compSize = buf.readUInt32LE(i + 18);
+    const nameLen = buf.readUInt16LE(i + 26);
+    const extraLen = buf.readUInt16LE(i + 28);
+    const name = buf.slice(i + 30, i + 30 + nameLen).toString('utf8');
+    const dataStart = i + 30 + nameLen + extraLen;
+    const data = buf.slice(dataStart, dataStart + compSize);
+    let content;
+    try {
+      content = method === 8 ? zlib.inflateRawSync(data) : data;
+    } catch (e) {
+      content = data;
+    }
+    files.set(name, content);
+    i = dataStart + compSize;
+  }
+  return files;
+}
+
+function xmlText(s) {
+  return s.replace(/<[^>]+>/g, '');
+}
+
+function parseSharedStrings(xml) {
+  if (!xml) return [];
+  const out = [];
+  const re = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    // собрать все <t> в si (может быть несколько для rich text)
+    const parts = [];
+    const tre = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    let t;
+    while ((t = tre.exec(m[1]))) parts.push(xmlText(t[1]));
+    out.push(parts.join(''));
+  }
+  return out;
+}
+
+function colToIndex(ref) {
+  const m = /^([A-Z]+)/.exec(ref);
+  if (!m) return 0;
+  let n = 0;
+  for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+function parseSheet(xml, shared) {
+  const rows = [];
+  const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  let rm;
+  while ((rm = rowRe.exec(xml))) {
+    const cells = [];
+    const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    let cm;
+    while ((cm = cellRe.exec(rm[1]))) {
+      const attrs = cm[1];
+      const body = cm[2];
+      const refM = /r="([A-Z]+\d+)"/.exec(attrs);
+      const typeM = /t="([^"]+)"/.exec(attrs);
+      const type = typeM ? typeM[1] : 'n';
+      let val = '';
+      const vM = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body);
+      const isM = /<is\b[^>]*>([\s\S]*?)<\/is>/.exec(body);
+      if (type === 's' && vM) {
+        val = shared[parseInt(vM[1], 10)] != null ? shared[parseInt(vM[1], 10)] : '';
+      } else if (type === 'inlineStr' && isM) {
+        val = xmlText(isM[1]);
+      } else if (vM) {
+        val = xmlText(vM[1]);
+      }
+      const idx = refM ? colToIndex(refM[1]) : cells.length;
+      cells[idx] = val;
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function readXlsx(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const zip = readZip(buf);
+  let shared = [];
+  let sheetName = 'xl/worksheets/sheet1.xml';
+  if (zip.has('xl/sharedStrings.xml')) shared = parseSharedStrings(zip.get('xl/sharedStrings.xml').toString('utf8'));
+  // найти первый лист (sheet1, иначе первый по порядку)
+  if (!zip.has(sheetName)) {
+    const sheets = Array.from(zip.keys()).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort();
+    if (sheets.length) sheetName = sheets[0];
+  }
+  if (!zip.has(sheetName)) throw new Error('В файле нет листов');
+  return parseSheet(zip.get(sheetName).toString('utf8'), shared);
+}
+
+/* ---------- Загрузка файла (PDF / Excel / CSV) ---------- */
+ipcMain.handle('pick-file', async (e, kind) => {
+  const isExcel = kind === 'excel';
+  const filters = isExcel
+    ? [{ name: 'Excel и CSV', extensions: ['xlsx', 'csv'] }, { name: 'Любой файл', extensions: ['*'] }]
+    : [{ name: 'PDF', extensions: ['pdf'] }, { name: 'Любой файл', extensions: ['*'] }];
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: isExcel ? 'Загрузить КП из Excel' : 'Загрузить счёт из PDF',
+    properties: ['openFile'],
+    filters,
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  const filePath = filePaths[0];
+  const ext = path.extname(filePath).toLowerCase();
+  try {
+    if (isExcel) {
+      if (ext === '.csv') {
+        return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };
+      }
+      if (ext === '.xlsx') {
+        const rows = readXlsx(filePath);
+        return { canceled: false, filePath, kind: 'xlsx', rows };
+      }
+      // неизвестный расширение — попробуем как csv
+      return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };
+    }
+    // PDF
+    const text = extractText(filePath);
+    return { canceled: false, filePath, kind: 'pdf', text };
+  } catch (err) {
+    return { canceled: false, filePath, kind: 'error', error: err.message };
+  }
+});
+
 /* ---------- Окно ---------- */
 let mainWindow = null;
 

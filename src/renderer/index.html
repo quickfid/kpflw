@@ -131,9 +131,19 @@
 
   <section class="card" id="sec-invoices">
     <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), загрузить из файла Excel (кнопка «Загрузить Excel»), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
     <datalist id="supplier-list"></datalist>
     <div id="invoices"></div>
+  </section>
+
+  <section class="card live" id="sec-live" hidden>
+    <h2>Промежуточный итог <span class="tag opt">авто</span></h2>
+    <div class="grid">
+      <div class="field col-4"><label>Позиций</label><div class="static" id="live-count">—</div></div>
+      <div class="field col-4"><label>Итого с НДС</label><div class="static money" id="live-total">—</div></div>
+      <div class="field col-4"><label>НДС 22%</label><div class="static money" id="live-vat">—</div></div>
+    </div>
+    <p class="hint" id="live-note"></p>
   </section>
 
   <section class="card" id="sec-extra">

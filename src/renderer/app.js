@@ -438,6 +438,33 @@
       runPdfParse();
     }
   }
+  async function pickExcelFile(invId) {
+    if (!window.kp || !window.kp.pickFile) {
+      toast('Загрузка из файла доступна только в приложении');
+      return;
+    }
+    const res = await window.kp.pickFile('excel');
+    if (!res || res.canceled) return;
+    if (res.kind === 'error') { toast('Ошибка файла: ' + (res.error || 'не удалось прочитать')); return; }
+    let text;
+    if (res.kind === 'xlsx') {
+      // rows — массив массивов строк; превращаем в TSV для общего parsePasted
+      text = (res.rows || []).map(r => (r || []).map(c => c == null ? '' : String(c)).join('\t')).join('\n');
+    } else {
+      text = res.text || '';
+    }
+    if (!text.trim()) { toast('В файле нет данных для загрузки'); return; }
+    const parsed = parsePasted(text);
+    if (!parsed.rows.length) { toast('Не удалось распознать позиции в файле'); return; }
+    const inv = findInvoice(invId);
+    if (!inv) return;
+    const newRows = parsed.rows.map(r => Object.assign(newRow(), r));
+    if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
+    inv.rows.push(...newRows);
+    renderInvoices(); touch();
+    toast('Загружено позиций: ' + parsed.rows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : ''));
+  }
+
   function runPdfParse() {
     const parsed = parseInvoiceText($('#pdf-text').value);
     const bad = parsed.rows.filter(r => !r.ok).length;
@@ -498,7 +525,31 @@
   function touch() {
     if (generated) { stale = true; $('#stale').hidden = false; }
     $('#errors').hidden = true;
+    updateLive();
     autosave();
+  }
+
+  /* ---------- Живой промежуточный итог (без полной валидации) ---------- */
+  function updateLive() {
+    const el = $('#sec-live');
+    if (!el) return;
+    let total = 0;
+    let cnt = 0;
+    for (const inv of state.invoices) {
+      for (const r of inv.rows) {
+        if (isBlankRow(r)) continue;
+        cnt += 1;
+        total += lineSumCents(toCents(parseNum(r.price)), parseNum(r.qty));
+      }
+    }
+    if (!cnt) { el.hidden = true; return; }
+    el.hidden = false;
+    $('#live-count').textContent = String(cnt);
+    $('#live-total').textContent = fmtCents(total);
+    $('#live-vat').textContent = fmtCents(vatFromTotalCents(total, coreRules().vat));
+    const R = coreRules();
+    const base = total; // без учёта наценки — итоги по ценам счёта
+    $('#live-note').textContent = 'Сумма по ценам счёта. Наценка и порог применяются при формировании КП.';
   }
 
   /* ---------- Форма ---------- */
@@ -593,6 +644,7 @@
           '<input type="range" min="0" max="100" step="0.5" data-f="markup" value="' + (Number.isFinite(parseNum(inv.markup)) && parseNum(inv.markup) >= 0 ? parseNum(inv.markup) : rules.markup) + '"></div>' +
         '<span class="badge" data-role="badge"></span>' +
         '<button class="btn" type="button" data-act="inv-priority" title="Подставить ООО «Компания «Приоритет»">Приоритет</button>' +
+        '<button class="btn" type="button" data-act="inv-excel" title="Загрузить позиции из файла .xlsx/.csv">Загрузить Excel</button>' +
         '<button class="btn" type="button" data-act="inv-paste">Вставить из Excel</button>' +
         '<button class="btn" type="button" data-act="inv-pdf" title="Вставить текст PDF-счёта и разобрать позиции">Разобрать счёт</button>' +
         '<button class="btn danger" type="button" data-act="inv-del">Удалить счёт</button>' +
@@ -612,6 +664,7 @@
       if (el) updateInvoiceMeta(el, inv);
     });
     renderSupplierList();
+    updateLive();
   }
   function updateInvoiceMeta(invEl, inv) {
     let n = 0, sum = 0;
@@ -722,6 +775,7 @@
       if (rows.length) focusField(inv.id, rows[0].id, 'name');
     }
     else if (act === 'inv-paste' && inv) openPaste(inv.id);
+    else if (act === 'inv-excel' && inv) pickExcelFile(inv.id);
     else if (act === 'inv-pdf' && inv) openPdf(inv.id);
     else if (act === 'row-add' && inv) addRow(inv.id);
     else if (act === 'row-del' && inv) {
@@ -1236,6 +1290,8 @@
       ] },
     ];
     resetView();
+    renderInvoices();
+    updateLive();
     toast('Пример заполнен — нажмите «Сформировать КП»');
   }
 

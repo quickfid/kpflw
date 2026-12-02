@@ -457,5 +457,53 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('live summary: shows count, total and VAT while editing (no generate needed)', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // пример добавляет счёт с позициями — живой блок должен появиться
+    assert.ok(!a.hidden('#sec-live'), 'sec-live visible after example');
+    assert.ok(/^\d+$/.test(a.text('#live-count')), a.text('#live-count'));
+    assert.ok(/₽|\d/.test(a.text('#live-total')), a.text('#live-total'));
+    assert.ok(/₽|\d/.test(a.text('#live-vat')), a.text('#live-vat'));
+    // удалить все строки → блок сворачивается (кнопка «Очистить счета»)
+    a.click('#btn-clear');
+    assert.ok(a.hidden('#sec-live'), 'sec-live hidden when no rows');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('excel: load positions from an .xlsx file into an invoice', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // добавим пустой счёт, чтобы загрузить в него
+    const before = a.$$('#invoices [data-act="inv-excel"]');
+    assert.ok(before.length >= 1, 'inv-excel button present');
+    // симуляция main-процесса: pickFile('excel') → xlsx rows (массив строк)
+    const xlsxRows = [
+      ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
+      ['1', 'Воздуховод круглый Ø315 L=1000', '12', 'шт.', '980', '11760'],
+      ['2', 'Отвод круглый Ø315 90°', '6', 'шт.', '620', '3720'],
+    ];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/kp.xlsx', kind: 'xlsx', rows: xlsxRows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    // подождать асинхронного ввода
+    await new Promise(r => setTimeout(r, 30));
+    const names = a.$$('#invoices input[data-f="name"]').map(el => el.value);
+    assert.ok(names.some(x => x.includes('Воздуховод круглый')), 'loaded name 1: ' + JSON.stringify(names));
+    assert.ok(names.some(x => x.includes('Отвод круглый')), 'loaded name 2: ' + JSON.stringify(names));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('excel: canceled file dialog adds nothing', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    const countBefore = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    a.win.kp = { pickFile: async () => ({ canceled: true }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 20));
+    const countAfter = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    assert.strictEqual(countAfter, countBefore, 'no rows added on cancel');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   console.log('\nALL FEATURE TESTS PASSED (' + n + ')');
 })().catch(e => { console.error(e); process.exit(1); });
