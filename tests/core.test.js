@@ -1,6 +1,7 @@
 const assert = require('assert');
+const path = require('path');
 // ядро теперь — UMD-модуль, требуется как есть
-const api = require('/home/user/kpflw/src/renderer/core.js');
+const api = require(path.join(__dirname, '../src/renderer/core.js'));
 
 const { fmtCents, parseDisplayed, fmtQty, parseNum, isNumLike, markupCents, lineSumCents, vatFromTotalCents,
   toCents, moneyToWords, wordsToInt, detectCategory, isPriority, calculate, CATEGORIES } = api;

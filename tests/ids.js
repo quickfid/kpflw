@@ -1,6 +1,7 @@
 const fs = require('fs');
 const { JSDOM } = require('jsdom');
-const html = fs.readFileSync('/home/user/kpflw/src/renderer/index.html', 'utf8');
+const path = require('path');
+const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
 const dom = new JSDOM(html);
 const doc = dom.window.document;
 const ids = Array.from(doc.querySelectorAll('[id]')).map(e => e.id);
@@ -9,9 +10,9 @@ console.log('elements with id:', ids.length, 'duplicates:', JSON.stringify(dup))
 
 // скрипты теперь во внешних файлах — складываем все для проверки ссылок на $('#id')
 const script = [
-  fs.readFileSync('/home/user/kpflw/src/renderer/core.js', 'utf8'),
-  fs.readFileSync('/home/user/kpflw/src/renderer/doc-css.js', 'utf8'),
-  fs.readFileSync('/home/user/kpflw/src/renderer/app.js', 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../src/renderer/core.js'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../src/renderer/doc-css.js'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8'),
 ].join('\n');
 
 const wanted = new Set();

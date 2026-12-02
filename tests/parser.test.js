@@ -1,5 +1,6 @@
 const assert = require('assert');
-const api = require('/home/user/kpflw/src/renderer/core.js');
+const path = require('path');
+const api = require(path.join(__dirname, '../src/renderer/core.js'));
 const { parseInvoiceText, parsePositionLine, calculate, DEFAULT_RULES, vatFromTotalCents } = api;
 
 let n = 0;

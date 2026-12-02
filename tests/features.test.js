@@ -1,12 +1,13 @@
 const fs = require('fs');
 const assert = require('assert');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const path = require('path');
 
-const html = fs.readFileSync('/home/user/kpflw/src/renderer/index.html', 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
 /* jsdom не загружает внешние <script src> — вставляем ядро и интерфейс вline */
-const _core = fs.readFileSync('/home/user/kpflw/src/renderer/core.js', 'utf8');
-const _doccss = fs.readFileSync('/home/user/kpflw/src/renderer/doc-css.js', 'utf8');
-const _ui = fs.readFileSync('/home/user/kpflw/src/renderer/app.js', 'utf8');
+const _core = fs.readFileSync(path.join(__dirname, '../src/renderer/core.js'), 'utf8');
+const _doccss = fs.readFileSync(path.join(__dirname, '../src/renderer/doc-css.js'), 'utf8');
+const _ui = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
 const htmlInlined = html
   .split('<script src="core.js"></script>').join('<script>' + _core + '</script>')
   .split('<script src="doc-css.js"></script>').join('<script>' + _doccss + '</script>')
