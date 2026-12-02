@@ -505,5 +505,39 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+
+  await t('dedup: identical positions in the same invoice are skipped on Excel load', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // начальное состояние: 12 позиций
+    const before = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    // загрузим xlsx с одной строкой, повторяющей первую из примера
+    const name0 = a.$$('#invoices input[data-f="name"]').find(el => el.value).value;
+    const xlsxRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
+      ['1', name0, '10', 'м²', '1 450,00', '14500,00']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/t.xlsx', kind: 'xlsx', rows: xlsxRows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    const after = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    assert.strictEqual(after, before, 'duplicate row not added; rows: ' + after + ' vs ' + before);
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('sum check: qty×price mismatch vs invoice sum shows a warning in the row', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    a.click('.invoice [data-act="inv-pdf"]');
+    // строка с расхождением: кол-во 10 × цена 1000 = 10 000, но в счёте сумма 9 000,00
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 10 шт. 1000,00 9 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    // в PDF-таблице уже стоит ⚠
+    assert.ok(a.$$('#pdf-table .tag-warn').length >= 1, 'warning in PDF table');
+    a.click('#pdf-add');
+    assert.ok(a.hidden('#pdf-overlay'));
+    // ⚠ сохраняется в строке счёта после добавления (sum прокинута в row)
+    assert.ok(a.$$('#invoices .tag-warn').length >= 1, 'warning kept in invoice row');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   console.log('\nALL FEATURE TESTS PASSED (' + n + ')');
 })().catch(e => { console.error(e); process.exit(1); });

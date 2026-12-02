@@ -79,7 +79,7 @@
   function nextNumber() { return String(lastNumber() + 1); }
 
   /* ---------- Состояние ---------- */
-  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '' }; }
+  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '', sum: '' }; }
   function newInvoice() { return { id: uid(), supplier: '', markup: '', rows: [newRow()] }; }
   function defaultState() {
     return {
@@ -458,11 +458,12 @@
     if (!parsed.rows.length) { toast('Не удалось распознать позиции в файле'); return; }
     const inv = findInvoice(invId);
     if (!inv) return;
-    const newRows = parsed.rows.map(r => Object.assign(newRow(), r));
+    const all = parsed.rows.map(r => Object.assign(newRow(), r));
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
+    const { rows: newRows, dup } = dedupRows(inv.rows, all);
     inv.rows.push(...newRows);
     renderInvoices(); touch();
-    toast('Загружено позиций: ' + parsed.rows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : ''));
+    toast('Загружено позиций: ' + newRows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (dup ? ', дубликатов пропущено: ' + dup : ''));
   }
 
   function runPdfParse() {
@@ -476,13 +477,18 @@
         '<td class="w-qty"><input type="text" data-f="qty" value="' + esc(fmtQty(r.qty)) + '"></td>' +
         '<td class="w-unit"><input type="text" data-f="unit" value="' + esc(r.unit) + '"></td>' +
         '<td class="w-price"><input type="text" data-f="price" value="' + esc(plainMoney(toCents(r.price))) + '"></td>' +
-        '<td class="w-sum">' + (r.sum == null ? '—' : fmtCents(toCents(r.sum))) +
+        '<td class="w-sum" data-f="sum">' + (r.sum == null ? '—' : fmtCents(toCents(r.sum))) +
           (r.ok ? '' : ' <span class="tag-warn" title="Кол-во × цена не совпадает с суммой в счёте">⚠</span>') + '</td>' +
       '</tr>').join('');
     $('#pdf-supplier').value = parsed.supplier || '';
     $('#pdf-info').textContent = 'Найдено позиций: ' + parsed.rows.length +
       (parsed.skipped ? ', не разобрано строк: ' + parsed.skipped : '') +
       (bad ? ', с несовпадением суммы: ' + bad : '');
+    // список строк, которые не распознались — чтобы пользователь мог увидеть и вручную добавить
+    const sk = parsed.skippedLines || [];
+    $('#pdf-skipped').innerHTML = sk.length
+      ? '<b>Не разобрано (' + sk.length + '):</b><ul class="skip-list">' + sk.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>'
+      : '';
     $('#pdf-warn').textContent = parsed.rows.length
       ? 'Проверьте строки: исправьте или снимите галочку, затем нажмите «Добавить выбранные».'
       : 'Строки вида «наименование — кол-во — цена» не найдены. Попробуйте вставить текст счёта целиком.';
@@ -493,7 +499,9 @@
     if (!inv) { closePdf(); return; }
     const rows = $$('#pdf-table tbody tr').filter(tr => $('input[data-f="use"]', tr).checked).map(tr => {
       const v = f => $('input[data-f="' + f + '"]', tr).value;
-      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), category: '' });
+      const sumCell = $('td[data-f="sum"]', tr);
+      const sum = sumCell ? (sumCell.textContent || '').replace(/[^\d.,]/g, '') : '';
+      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), category: '', sum: sum });
     }).filter(r => r.name && parseNum(r.qty) > 0 && parseNum(r.price) >= 0);
     if (!rows.length) { toast('Не выбрано ни одной корректной строки'); return; }
     const sup = $('#pdf-supplier').value.trim();
@@ -501,10 +509,11 @@
     const mp = parseNum($('#pdf-markup').value);
     if (Number.isFinite(mp) && mp >= 0) inv.markup = String(mp);
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    inv.rows.push(...rows);
+    const { rows: fresh, dup } = dedupRows(inv.rows, rows);
+    inv.rows.push(...fresh);
     closePdf();
     renderInvoices(); touch();
-    toast('Добавлено позиций: ' + rows.length);
+    toast('Добавлено позиций: ' + fresh.length + (dup ? ', дубликатов пропущено: ' + dup : ''));
   }
 
   /* ---------- Уведомления ---------- */
@@ -621,16 +630,36 @@
   /* ---------- Счета ---------- */
   function isBlankRow(r) { return !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
 
+  // Дедупликация: пропускает строку, которая совпадает по наименованию + кол-во + цена
+  // уже существующей строки в этом счёте (ошибка-дубликат при двойном добавлении).
+  function dedupRows(existing, incoming) {
+    const seen = new Set(existing.map(r => (r.name || '').trim().toLowerCase() + '|' + parseNum(r.qty) + '|' + parseNum(r.price)));
+    const fresh = [];
+    let dup = 0;
+    for (const r of incoming) {
+      const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.qty) + '|' + parseNum(r.price);
+      if (seen.has(key)) { dup += 1; continue; }
+      seen.add(key);
+      fresh.push(r);
+    }
+    return { rows: fresh, dup };
+  }
+
   function rowHtml(r, j) {
     const opts = ['<option value="">' + esc('Авто: ' + CATEGORIES[detectCategory(r.name)]) + '</option>']
       .concat(CATEGORIES.map((c, k) =>
         '<option value="' + k + '"' + (String(r.category) === String(k) ? ' selected' : '') + '>' + esc(c) + '</option>')).join('');
+    // ⚠ если из счёта есть сумма, а кол-во × цена не совпадает
+    const q = parseNum(r.qty), p = parseNum(r.price), s = parseNum(r.sum);
+    const sumBad = (r.sum != null && r.sum !== '' && Number.isFinite(q) && Number.isFinite(p) && Number.isFinite(s)
+      && Math.abs(q * p - s) > 0.02);
     return '<tr data-row="' + r.id + '">' +
       '<td class="no">' + (j + 1) + '</td>' +
       '<td><input type="text" data-f="name" value="' + esc(r.name) + '" placeholder="Наименование"></td>' +
       '<td class="w-qty"><input type="text" inputmode="decimal" data-f="qty" value="' + esc(r.qty) + '" placeholder="1"></td>' +
       '<td class="w-unit"><input type="text" data-f="unit" value="' + esc(r.unit) + '" placeholder="шт."></td>' +
-      '<td class="w-price"><input type="text" inputmode="decimal" data-f="price" value="' + esc(r.price) + '" placeholder="0,00"></td>' +
+      '<td class="w-price"><input type="text" inputmode="decimal" data-f="price" value="' + esc(r.price) + '" placeholder="0,00">' +
+        (sumBad ? ' <span class="tag-warn" title="Кол-во × цена не совпадает со суммой из счёта">⚠</span>' : '') + '</td>' +
       '<td class="w-cat"><select data-f="category">' + opts + '</select></td>' +
       '<td class="w-del"><button class="btn icon danger" type="button" data-act="row-del" title="Удалить строку">✕</button></td>' +
       '</tr>';
@@ -896,9 +925,10 @@
     if (!parsed.rows.length) { $('#paste-info').textContent = 'Не удалось распознать ни одной строки'; return; }
     const inv = findInvoice(pasteTarget);
     if (!inv) { closePaste(); return; }
-    const newRows = parsed.rows.map(r => Object.assign(newRow(), r));
+    const all = parsed.rows.map(r => Object.assign(newRow(), r));
     // убираем единственную пустую строку-заготовку
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
+    const { rows: newRows, dup } = dedupRows(inv.rows, all);
     inv.rows.push(...newRows);
     closePaste();
     renderInvoices(); touch();
