@@ -95,20 +95,21 @@ ipcMain.handle('pick-pdf', async () => {
    Для текстовых PDF достаточно; сканированные счета не читаем. */
 function extractText(filePath) {
   const raw = fs.readFileSync(filePath);
-  const bytes = new Uint8Array(raw);
   const out = [];
-  // найти все потоки, декодировать zlib-компрессию и вычить строки
   const streams = [];
+  // найти все потоки, декодировать zlib-компрессию и вычить строки.
+  // Поиск 'stream'/'endstream' — нативный Buffer.indexOf (C++), это в
+  // десятки раз быстрее побайтового цикла для PDF большого размера.
   let i = 0;
-  while (i < bytes.length) {
-    const idx = indexOf(bytes, 'stream', i);
+  while (i < raw.length) {
+    const idx = raw.indexOf('stream', i);
     if (idx < 0) break;
     let s = idx + 6;
-    if (bytes[s] === 0x0d && bytes[s + 1] === 0x0a) s += 2;
-    else if (bytes[s] === 0x0a) s += 1;
-    let e = indexOf(bytes, 'endstream', s);
+    if (raw[s] === 0x0d && raw[s + 1] === 0x0a) s += 2;
+    else if (raw[s] === 0x0a) s += 1;
+    let e = raw.indexOf('endstream', s);
     if (e < 0) break;
-    streams.push(bytes.subarray(s, e));
+    streams.push(raw.subarray(s, e));
     i = e + 9;
   }
   for (const st of streams) {
@@ -127,17 +128,6 @@ function extractText(filePath) {
   }
   const full = out.join('\n');
   return full;
-}
-
-function indexOf(bytes, str, from) {
-  for (let i = from; i <= bytes.length - str.length; i++) {
-    let ok = true;
-    for (let j = 0; j < str.length; j++) {
-      if (bytes[i + j] !== str.charCodeAt(j)) { ok = false; break; }
-    }
-    if (ok) return i;
-  }
-  return -1;
 }
 
 function inflate(bytes) {
@@ -402,7 +392,7 @@ ipcMain.handle('ocr-image', async (e, filePath) => {
   try {
     const raw = fs.readFileSync(filePath);
     const { recognizeImage } = require('./ocr.js');
-    const result = await recognizeImage(raw, 'image');
+    const result = await recognizeImage(raw);
     return { canceled: false, text: result.text, confidence: result.confidence };
   } catch (err) {
     return { canceled: false, text: '', confidence: 0, error: err.message };
