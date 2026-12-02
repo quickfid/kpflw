@@ -121,7 +121,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(chk.includes('Сумма строк 80' + NB + '480,00 = «Итого с НДС» 80' + NB + '480,00'));
     assert.ok(chk.includes('НДС 22%: 80' + NB + '480,00 × 22 / 122 = 14' + NB + '512,79'));
     assert.ok(chk.includes('совпадает'));
-    assert.ok(chk.includes('Промежуточный итог с 15%: 78' + NB + '147,50 ₽ < 150 000 ₽ → пересчитали с 20%'));
+    assert.ok(chk.includes('Промежуточный итог: 78' + NB + '147,50 ₽ < 150 000 ₽ → пересчитали по порогу с 20%'), chk);
     assert.ok(chk.includes('ООО "Компания "Приоритет" — 3 поз., без наценки, 24' + NB + '500,00 ₽'));
     assert.ok(chk.includes('ООО «ВентКомплект» — 4 поз., +20%, 23' + NB + '304,00 ₽'));
     // номер сохранён как использованный

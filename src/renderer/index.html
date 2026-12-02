@@ -189,6 +189,7 @@
   <div class="preview-toolbar">
     <button class="btn" id="btn-print" type="button" title="Нативный диалог печати">Печать</button>
     <button class="btn primary" id="btn-pdf" type="button" title="Сохранить готовое КП как PDF-файл">Сохранить в PDF</button>
+    <button class="btn" id="btn-excel" type="button" title="Сохранить готовое КП и таблицу позиций в Excel (.xlsx)">Скачать КП (Excel)</button>
     <button class="btn" id="btn-download" type="button" title="Сохранить готовое КП отдельным HTML-файлом">Скачать КП (HTML)</button>
     <button class="btn" id="btn-csv" type="button" title="Таблица позиций для Excel">Скачать позиции (CSV)</button>
     <button class="btn" id="btn-copy-check" type="button">Скопировать проверку</button>
@@ -274,6 +275,11 @@
       <div class="field" style="margin: 12px 0 8px">
         <label for="pdf-supplier">Поставщик из текста счёта (подставится, если поле поставщика пустое)</label>
         <input id="pdf-supplier" type="text">
+      </div>
+      <div class="field" style="margin: 8px 0">
+        <label for="pdf-markup">Наценка для этого счёта (ползунком): <span id="pdf-markup-val"></span></label>
+        <input id="pdf-markup" type="range" min="0" max="100" step="0.5" value="15">
+        <div class="hint">На «Компании Приоритет» наценка не ставится — для её счёта ползунок не нужен.</div>
       </div>
       <div class="rows-wrap">
         <table class="rows" id="pdf-table">

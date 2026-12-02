@@ -246,19 +246,28 @@ function calculate(model, rules) {
     });
   }
 
-  const priceAt = pct => items.map(it => (it.fixed || it.priority) ? it.baseCents : markupCents(it.baseCents, pct));
+  const priceAt = (pct, it) => (it.fixed || it.priority) ? it.baseCents : markupCents(it.baseCents, pct);
   const sumAt = prices => items.map((it, i) => lineSumCents(prices[i], it.qty));
   const totalOf = sums => sums.reduce((a, b) => a + b, 0);
 
-  // Шаг 1: всё КП с базовой наценкой («Приоритет» — без изменений)
-  const pBase = priceAt(R.markup);
-  const sBase = sumAt(pBase);
-  const total15 = totalOf(sBase);
+  // Наценка: у каждого счёта (поставщика) — собственная (per-invoice).
+  // Если для счёта не задано, берётся глобальная R.markup. «Приоритет» — без наценки.
+  const invMarkup = new Map();
+  (model.invoices || []).forEach((inv, ii) => {
+    const m = Number(inv.markup);
+    invMarkup.set(ii, Number.isFinite(m) && m >= 0 ? m : R.markup);
+  });
+  items.forEach(it => { if (it.origin === 'invoice') it.markup = invMarkup.get(it.invIndex); });
 
-  // Шаг 2: порог, пересчёт один раз
-  const useAlt = total15 < R.thresholdCents;
+  // Шаг 1: всё КП с наценкой каждого счёта («Приоритет» — без изменений)
+  const pBase = items.map(it => priceAt(it.markup, it));
+  const sBase = sumAt(pBase);
+  const totalBase = totalOf(sBase);
+
+  // Шаг 2: порог, пересчёт один раз — глобальная наценка-замена для всех не-приоритетных
+  const useAlt = totalBase < R.thresholdCents;
   const pct = useAlt ? R.markupAlt : R.markup;
-  const prices = useAlt ? priceAt(R.markupAlt) : pBase;
+  const prices = useAlt ? items.map(it => priceAt(R.markupAlt, it)) : pBase;
   const sums = useAlt ? sumAt(prices) : sBase;
   items.forEach((it, i) => { it.priceCents = prices[i]; it.sumCents = sums[i]; });
 
@@ -268,7 +277,9 @@ function calculate(model, rules) {
   items.forEach(it => {
     if (it.origin !== 'invoice') return;
     if (!map.has(it.supplier)) {
-      const g = { supplier: it.supplier, priority: it.priority, count: 0, baseCents: 0, finalCents: 0 };
+      // markup — базовая пер-индивидуальная; effMarkup — реально применённая (порог может заменить)
+      const g = { supplier: it.supplier, priority: it.priority, count: 0, baseCents: 0, finalCents: 0,
+        markup: it.markup, effMarkup: useAlt ? R.markupAlt : it.markup };
       map.set(it.supplier, g); bySupplier.push(g);
     }
     const g = map.get(it.supplier);
@@ -286,10 +297,10 @@ function calculate(model, rules) {
     items, sourceRows, expectedCount: sourceRows + (items.length - sourceRows),
     invoiceCount: invoiceIdx.size,
     count: items.length,
-    totalCents, total15Cents: total15, vatCents: vatFromTotalCents(totalCents, R.vat),
+    totalCents, total15Cents: totalBase, vatCents: vatFromTotalCents(totalCents, R.vat),
     pct, useAlt, bySupplier, rules: R,
     hasMarkupItems: items.some(it => !it.fixed && !it.priority),
-    words: moneyToWords(totalCents),
+    invMarkup, words: moneyToWords(totalCents),
   };
 }
 

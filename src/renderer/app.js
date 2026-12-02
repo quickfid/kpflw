@@ -80,7 +80,7 @@
 
   /* ---------- Состояние ---------- */
   function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '' }; }
-  function newInvoice() { return { id: uid(), supplier: '', rows: [newRow()] }; }
+  function newInvoice() { return { id: uid(), supplier: '', markup: '', rows: [newRow()] }; }
   function defaultState() {
     return {
       number: nextNumber(), date: todayISO(),
@@ -363,6 +363,37 @@
   function exportRegistryCsv() {
     download('Реестр-КП.csv', toCsv([REG_HEADERS].concat(loadRegistry().map(regRowValues))), 'text/csv;charset=utf-8');
   }
+  /* Экспорт в Excel (.xlsx): две листа — «КП» (итоговая таблица) и «Позиции».
+     В приложении вызывает нативное сохранение через основной процесс;
+     в браузере отключается. */
+  function exportExcel() {
+    if (!generated) return;
+    if (stale && !generate(true)) return;
+    if (!window.kp || !window.kp.exportXlsx) {
+      toast('Excel-сохранение доступно только в приложении');
+      return;
+    }
+    const res = generated.res;
+    // лист «КП» — как на печатной форме: №, наименование, кол-во, ед., цена, сумма + итоговые строки
+    const docRows = [
+      ['Коммерческое предложение № ' + state.number + ' от ' + isoToRu(state.date)],
+      [],
+      ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС'],
+    ];
+    res.items.forEach(it => docRows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents)]));
+    docRows.push([]);
+    docRows.push(['Итого с НДС', '', '', '', '', plainMoney(res.totalCents)]);
+    docRows.push(['В том числе НДС (' + rate(res.rules.vat) + '%)', '', '', '', '', plainMoney(res.vatCents)]);
+    docRows.push(['Всего наименований', res.count, '', '', '', '']);
+
+    // лист «Позиции» — расширенная таблица
+    const posRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС', 'Поставщик', 'Категория']];
+    res.items.forEach(it => posRows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents),
+      it.origin === 'delivery' ? 'Доставка' : it.supplier, CATEGORIES[it.category]]));
+
+    window.kp.exportXlsx('КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.xlsx',
+      [{ name: 'КП', rows: docRows }, { name: 'Позиции', rows: posRows }]);
+  }
 
   /* ---------- Разбор счёта из PDF (текст, без ИИ) ---------- */
   function openPdf(invId) {
@@ -371,10 +402,23 @@
     $('#pdf-info').textContent = '';
     $('#pdf-warn').textContent = '';
     $('#pdf-result').hidden = true;
+    // ползунок наценки: предзаполняем текущей наценкой счёта или глобальной
+    const cur = pdfTarget && findInvoice(pdfTarget);
+    const mp0 = Number.isFinite(parseNum(cur && cur.markup)) && parseNum(cur && cur.markup) >= 0 ? parseNum(cur.markup) : rules.markup;
+    $('#pdf-markup').value = String(mp0);
+    $('#pdf-markup-val').textContent = rate(mp0) + '%';
     $('#pdf-overlay').hidden = false;
     setTimeout(() => $('#pdf-text').focus(), 30);
   }
   function closePdf() { $('#pdf-overlay').hidden = true; pdfTarget = null; }
+  function bindPdfMarkup() {
+    const el = $('#pdf-markup');
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = parseNum(el.value);
+      $('#pdf-markup-val').textContent = rate(Number.isFinite(v) ? v : 0) + '%';
+    });
+  }
   /* Нативный выбор PDF-файла: текст извлекается в основном процессе
      (без сторонних зависимостей) и ложится в поле для проверки. */
   async function pickPdfFile() {
@@ -427,6 +471,8 @@
     if (!rows.length) { toast('Не выбрано ни одной корректной строки'); return; }
     const sup = $('#pdf-supplier').value.trim();
     if (sup && !inv.supplier.trim()) inv.supplier = sup;
+    const mp = parseNum($('#pdf-markup').value);
+    if (Number.isFinite(mp) && mp >= 0) inv.markup = String(mp);
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
     inv.rows.push(...rows);
     closePdf();
@@ -543,6 +589,8 @@
       '<div class="invoice-head">' +
         '<div class="field"><label>Счёт ' + (i + 1) + ' · поставщик</label>' +
           '<input type="text" list="supplier-list" data-f="supplier" value="' + esc(inv.supplier) + '" placeholder="ООО «Поставщик»"></div>' +
+        '<div class="field markup-field"><label>Наценка: <span data-role="markup-val"></span></label>' +
+          '<input type="range" min="0" max="100" step="0.5" data-f="markup" value="' + (Number.isFinite(parseNum(inv.markup)) && parseNum(inv.markup) >= 0 ? parseNum(inv.markup) : rules.markup) + '"></div>' +
         '<span class="badge" data-role="badge"></span>' +
         '<button class="btn" type="button" data-act="inv-priority" title="Подставить ООО «Компания «Приоритет»">Приоритет</button>' +
         '<button class="btn" type="button" data-act="inv-paste">Вставить из Excel</button>' +
@@ -574,9 +622,19 @@
       if (p >= 0 && q > 0) sum += lineSumCents(toCents(p), q);
     });
     const badge = $('[data-role="badge"]', invEl);
+    const mpVal = $('[data-role="markup-val"]', invEl);
+    if (mpVal) {
+      const mp = parseNum(inv.markup);
+      mpVal.textContent = (Number.isFinite(mp) && mp >= 0 ? rate(mp) : rate(rules.markup)) + '%';
+    }
     if (!inv.supplier.trim()) { badge.className = 'badge'; badge.textContent = 'укажите поставщика'; }
     else if (isPriority(inv.supplier)) { badge.className = 'badge prio'; badge.textContent = 'Приоритет — без наценки'; }
-    else { badge.className = 'badge markup'; badge.textContent = 'наценка +' + rate(rules.markup) + '% / +' + rate(rules.markupAlt) + '%'; }
+    else {
+      const mp = parseNum(inv.markup);
+      const mpOk = Number.isFinite(mp) && mp >= 0;
+      badge.className = 'badge markup';
+      badge.textContent = 'наценка +' + (mpOk ? rate(mp) : rate(rules.markup)) + '%';
+    }
     $('[data-role="meta"]', invEl).textContent = 'Позиций: ' + n + ' · Сумма по счёту: ' + fmtCents(sum) + ' ₽';
   }
   function findInvoice(id) { return state.invoices.find(x => x.id === id); }
@@ -631,6 +689,10 @@
     if (!inv) return;
     if (f === 'supplier') {
       inv.supplier = t.value;
+      updateInvoiceMeta(invEl, inv);
+    } else if (f === 'markup') {
+      const mp = parseNum(t.value);
+      inv.markup = (Number.isFinite(mp) && mp >= 0 && mp <= 1000) ? String(mp) : '';
       updateInvoiceMeta(invEl, inv);
     } else {
       const rowEl = t.closest('[data-row]');
@@ -993,15 +1055,19 @@
     let mark;
     if (!res.hasMarkupItems) {
       mark = 'Наценка не применяется: все позиции от «Компании Приоритет». Итог: ' + t15 + ' ₽ ' + cmp + ' ' + thr + '.';
-    } else if (res.useAlt) {
-      mark = 'Наценка ' + rate(R.markupAlt) + '% (Приоритет — без изменений). Промежуточный итог с ' + rate(R.markup) + '%: ' + t15 + ' ₽ ' + cmp + ' ' + thr + ' → пересчитали с ' + rate(R.markupAlt) + '%.';
     } else {
-      mark = 'Наценка ' + rate(R.markup) + '% (Приоритет — без изменений). Промежуточный итог с ' + rate(R.markup) + '%: ' + t15 + ' ₽ ' + cmp + ' ' + thr + ' → оставили ' + rate(R.markup) + '%.';
+      const marks = res.bySupplier.filter(g => !g.priority).map(g => g.supplier + ' +' + rate(g.markup) + '%');
+      const marksTxt = marks.length ? marks.join('; ') : '';
+      if (res.useAlt) {
+        mark = 'Наценка по счёту (Приоритет — без изменений): ' + marksTxt + '. Промежуточный итог: ' + t15 + ' ₽ ' + cmp + ' ' + thr + ' → пересчитали по порогу с ' + rate(R.markupAlt) + '%.';
+      } else {
+        mark = 'Наценка по счёту (Приоритет — без изменений): ' + marksTxt + '. Промежуточный итог: ' + t15 + ' ₽ ' + cmp + ' ' + thr + ' → оставили без пересчёта.';
+      }
     }
     lines.push({ ok: true, text: mark });
 
     const sup = res.bySupplier.map(g =>
-      '<div>' + esc(g.supplier) + ' — ' + g.count + ' поз., ' + (g.priority ? 'без наценки' : '+' + res.pct + '%') +
+      '<div>' + esc(g.supplier) + ' — ' + g.count + ' поз., ' + (g.priority ? 'без наценки' : '+' + rate(g.effMarkup) + '%') +
       ', ' + fmtCents(g.finalCents) + ' ₽</div>').join('');
     const dl = res.items.find(it => it.origin === 'delivery');
     return { lines, sup: sup + (dl ? '<div>Доставка — ' + fmtCents(dl.sumCents) + ' ₽</div>' : '') };
@@ -1207,6 +1273,9 @@
     if (stale && !generate(true)) return;
     saveDocPdf();
   });
+  $('#btn-excel').addEventListener('click', () => {
+    exportExcel();
+  });
   $('#btn-download').addEventListener('click', () => {
     if (stale && !generate(true)) return;
     exportDocHtml();
@@ -1274,6 +1343,7 @@
 
   /* Разбор PDF-счёта */
   $('#pdf-cancel').addEventListener('click', closePdf);
+  bindPdfMarkup();
   $('#pdf-pick').addEventListener('click', pickPdfFile);
   $('#pdf-parse').addEventListener('click', runPdfParse);
   $('#pdf-add').addEventListener('click', addPdfRows);

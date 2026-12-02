@@ -84,13 +84,13 @@ const parseCsvLine = line => {
     a.setVal('#rule-vat', '20');
     a.click('#settings-ok');
     assert.ok(a.hidden('#settings-overlay'));
-    assert.ok(a.text('#invoices .badge.markup').includes('наценка +10% / +25%'));
+    assert.ok(a.text('#invoices .badge.markup').includes('наценка +10%'), a.text('#invoices .badge.markup'));
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
     const chk = a.text('#checks');
     assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, chk);
     assert.ok(chk.includes('НДС 20%: 82' + NB + '812,50 × 20 / 120 = 13' + NB + '802,08'), chk);
-    assert.ok(chk.includes('Промежуточный итог с 10%: 75' + NB + '815,00 ₽ < 1 000 000 ₽ → пересчитали с 25%'), chk);
+    assert.ok(chk.includes('Промежуточный итог: 75' + NB + '815,00 ₽ < 1 000 000 ₽ → пересчитали по порогу с 25%'), chk);
     assert.ok(a.text('#doc .totals').includes('В том числе НДС (20%)'));
     assert.strictEqual(a.text('#doc [data-total]'), '82' + NB + '812,50');
     assert.strictEqual(a.text('#doc [data-vat]'), '13' + NB + '802,08');
@@ -102,7 +102,7 @@ const parseCsvLine = line => {
     b.click('#settings-cancel');
     b.click('#btn-example');
     b.click('#btn-generate');
-    assert.ok(b.text('#checks').includes('пересчитали с 25%'));
+    assert.ok(b.text('#checks').includes('пересчитали по порогу с 25%'), b.text('#checks'));
     // «По умолчанию» возвращает 15/20/150 000/22
     b.click('#btn-settings');
     b.click('#settings-reset');
@@ -127,7 +127,7 @@ const parseCsvLine = line => {
     a.click('#btn-generate');
     const chk = a.text('#checks');
     assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, chk);
-    assert.ok(chk.includes('Промежуточный итог с 15%: 78' + NB + '147,50 ₽ < 150 000 ₽ → пересчитали с 20%'), chk);
+    assert.ok(chk.includes('Промежуточный итог: 78' + NB + '147,50 ₽ < 150 000 ₽ → пересчитали по порогу с 20%'), chk);
     assert.ok(chk.includes('НДС 22%'), chk);
     assert.deepStrictEqual(a.errors, []);
   });
@@ -251,6 +251,29 @@ const parseCsvLine = line => {
       ['Шумоглушитель ГТК 315', '1', 'шт.', '7800'],
     ]);
     assert.ok(norm(inv.textContent).includes('Позиций: 2 · Сумма по счёту: 19' + NB + '560,00 ₽'), norm(inv.textContent));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('PDF loader: markup slider sets per-invoice markup', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    assert.ok(!a.hidden('#pdf-overlay'));
+    // ползунок по умолчанию = глобальной наценке
+    assert.strictEqual(a.val('#pdf-markup'), '15');
+    assert.ok(a.text('#pdf-markup-val').includes('15%'));
+    // поставить 33,5 и проверить отображение
+    a.setVal('#pdf-markup', '33.5', 'input');
+    assert.ok(a.text('#pdf-markup-val').includes('33,5%'));
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 10 шт. 1000,00 10 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    assert.strictEqual(a.$$('#pdf-table tbody tr').length, 1);
+    a.click('#pdf-add');
+    assert.ok(a.hidden('#pdf-overlay'));
+    // наценка сохранилась в счёте и отобразилась в бейдже и шапке
+    const inv = a.$('.invoice');
+    assert.strictEqual(inv.querySelector('input[data-f="markup"]').value, '33.5');
+    assert.ok(a.text('#invoices .badge.markup').includes('наценка +33,5%'), a.text('#invoices .badge.markup'));
+    assert.ok(inv.textContent.includes('33,5%'));
     assert.deepStrictEqual(a.errors, []);
   });
 

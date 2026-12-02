@@ -281,4 +281,35 @@ t('fractional qty and blank rows', () => {
   assert.strictEqual(r.items[1].sumCents, 30030);
 });
 
+t('per-invoice markup via slider', () => {
+  // Наценку можно задать на каждом счёте отдельно (ползунок); «Приоритет» — без наценки
+  const m = {
+    invoices: [
+      { supplier: 'ООО "Компания "Приоритет"', rows: [row('Воздуховод круглый Ø315', 10, 1000)] },
+      { supplier: 'ООО «ВентКомплект»', markup: 30, rows: [row('Отвод круглый Ø315', 10, 1000)] },
+      { supplier: 'ООО «ТеплоИзол»', markup: 5, rows: [row('Изоляция рулонная', 10, 1000)] },
+    ],
+    deliveryLine: null,
+  };
+  const r = calculate(m, { markup: 15, markupAlt: 20, thresholdCents: 0, vat: 22 });
+  const prio = r.items.find(i => i.name === 'Воздуховод круглый Ø315');
+  const vent = r.items.find(i => i.name === 'Отвод круглый Ø315');
+  const iso = r.items.find(i => i.name === 'Изоляция рулонная');
+  assert.strictEqual(prio.priceCents, 100000);      // без наценки
+  assert.strictEqual(vent.priceCents, 130000);      // +30%
+  assert.strictEqual(iso.priceCents, 105000);       // +5%
+  const g = {};
+  r.bySupplier.forEach(x => { g[x.supplier] = x; });
+  assert.strictEqual(g['ООО «ВентКомплект»'].markup, 30);
+  assert.strictEqual(g['ООО «ТеплоИзол»'].markup, 5);
+});
+
+t('per-invoice markup falls back to global', () => {
+  // Если на цену не задана — берётся глобальная rules.markup
+  const m = { invoices: [{ supplier: 'ООО X', rows: [row('Товар', 1, 100000)] }], deliveryLine: null };
+  const r = calculate(m, { markup: 12, markupAlt: 20, thresholdCents: 0, vat: 22 });
+  assert.strictEqual(r.items[0].markup, 12);
+  assert.strictEqual(r.bySupplier[0].markup, 12);
+});
+
 console.log('\nALL CORE TESTS PASSED (' + n + ')');
