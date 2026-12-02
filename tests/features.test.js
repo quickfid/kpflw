@@ -506,41 +506,50 @@ const parseCsvLine = line => {
   });
 
 
-  await t('dedup: identical positions in the same invoice are skipped on Excel load', async () => {
-    const a = await boot();
-    a.click('#btn-example');
-    // начальное состояние: 12 позиций
-    const before = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
-    // загрузим xlsx с одной строкой, повторяющей первую из примера
-    const name0 = a.$$('#invoices input[data-f="name"]').find(el => el.value).value;
-    const xlsxRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
-      ['1', name0, '10', 'м²', '1 450,00', '14500,00']];
-    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/t.xlsx', kind: 'xlsx', rows: xlsxRows }) };
-    a.click('.invoice [data-act="inv-excel"]');
-    await new Promise(r => setTimeout(r, 30));
-    const after = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
-    assert.strictEqual(after, before, 'duplicate row not added; rows: ' + after + ' vs ' + before);
-    assert.deepStrictEqual(a.errors, []);
-  });
-
-  await t('dedup: same name + same price is a duplicate even if quantity differs', async () => {
+  await t('merge: identical positions inside one invoice are summed (not skipped)', async () => {
     const a = await boot();
     a.click('#btn-clear');
     a.click('.invoice [data-act="inv-pdf"]');
-    // одна позиция: наименование, кол-во 5, цена 1000, сумма 5000
+    // одна позиция: кол-во 5, цена 1000
     a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
     a.click('#pdf-parse');
     a.click('#pdf-add');
     assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1);
-    // добавим через Excel строку с тем же наименованием и ценой, но другим кол-во
+    // добавим такую же позицию (то же наименование и цена), но кол-во 3 — должно сложиться в 8
     const name0 = a.$('input[data-f="name"]').value;
     const xlsxRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
       ['1', name0, '3', 'шт.', '1000,00', '3000,00']];
     a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/t.xlsx', kind: 'xlsx', rows: xlsxRows }) };
     a.click('.invoice [data-act="inv-excel"]');
     await new Promise(r => setTimeout(r, 30));
-    // дубликат по цене пропущен — строк осталась одна
-    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1, 'dedup by name+price');
+    // одна строка, но кол-во стало 5 + 3 = 8
+    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1, 'one row after merge');
+    const qtyEl = a.$('input[data-f="qty"]');
+    assert.strictEqual(qtyEl.value, '8', 'qty summed: ' + qtyEl.value);
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('cross-invoice: same position+qty in another invoice warns and takes from one', async () => {
+    const a = await boot();
+    // заполним обязательные поля через «Пример», затем очистим счёта
+    a.click('#btn-example');
+    a.click('#btn-clear');
+    // два счёта с одинаковой позицией: наименование, кол-во 5, цена 1000
+    a.click('.invoice [data-act="inv-pdf"]');
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    // второй счёт
+    a.click('[data-act="inv-add"]');
+    const secondPdf = a.$$('.invoice')[1].querySelector('[data-act="inv-pdf"]');
+    secondPdf.click();
+    a.setVal('#pdf-text', ['Поставщик: ООО «ТеплоИзол» ИНН 7810000001', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    a.click('#btn-generate');
+    const chk = a.text('#checks');
+    assert.ok(chk.includes('Повторы позиций в разных счетах'), 'warning shown: ' + chk);
+    assert.ok(chk.includes('Воздуховод круглый Ø315'), 'warning names the position');
     assert.deepStrictEqual(a.errors, []);
   });
 

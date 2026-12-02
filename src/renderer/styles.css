@@ -194,6 +194,8 @@
   .check-line .ico { color: var(--ok); font-weight: bold; flex: none; }
   .check-line.bad { color: var(--bad); }
   .check-line.bad .ico { color: var(--bad); }
+  .check-line.warn { color: var(--warn); }
+  .check-line.warn .ico { color: var(--warn); }
   .check-sup { color: var(--muted); font-size: 12px; margin: 8px 0 0; padding-left: 26px; }
   .check-sup div { padding: 1px 0; }
   .doc-wrap { overflow-x: auto; padding: 20px 12px 56px; }

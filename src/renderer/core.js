@@ -291,6 +291,24 @@ function calculate(model, rules) {
   items.sort(compareItems);
   items.forEach((it, i) => { it.no = i + 1; });
 
+  // Повторы одной позиции в разных счетах (наименование + кол-во + цена).
+  // Берём такую позицию из одного счёта и даём предупреждение.
+  const warnings = [];
+  const byPos = new Map();   // ключ: наименование|кол-во|цена -> { invIndex, supplier }
+  items.forEach(it => {
+    if (it.origin !== 'invoice') return;
+    const key = it.name.trim().toLowerCase() + '|' + it.qty + '|' + it.baseCents;
+    const first = byPos.get(key);
+    if (first) {
+      warnings.push({
+        name: it.name, qty: it.qty, priceCents: it.baseCents,
+        invA: first.supplier, invB: it.supplier,
+      });
+    } else {
+      byPos.set(key, { invIndex: it.invIndex, supplier: it.supplier });
+    }
+  });
+
   const totalCents = totalOf(sums);
 
   return {
@@ -298,6 +316,7 @@ function calculate(model, rules) {
     invoiceCount: invoiceIdx.size,
     count: items.length,
     totalCents, total15Cents: totalBase, vatCents: vatFromTotalCents(totalCents, R.vat),
+    warnings,
     pct, useAlt, bySupplier, rules: R,
     hasMarkupItems: items.some(it => !it.fixed && !it.priority),
     invMarkup, words: moneyToWords(totalCents),

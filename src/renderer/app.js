@@ -460,10 +460,10 @@
     if (!inv) return;
     const all = parsed.rows.map(r => Object.assign(newRow(), r));
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    const { rows: newRows, dup } = dedupRows(inv.rows, all);
-    inv.rows.push(...newRows);
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, all);
+    inv.rows = merged;
     renderInvoices(); touch();
-    toast('Загружено позиций: ' + newRows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (dup ? ', дубликатов пропущено: ' + dup : ''));
+    toast('Загружено позиций: ' + all.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   function runPdfParse() {
@@ -509,11 +509,11 @@
     const mp = parseNum($('#pdf-markup').value);
     if (Number.isFinite(mp) && mp >= 0) inv.markup = String(mp);
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    const { rows: fresh, dup } = dedupRows(inv.rows, rows);
-    inv.rows.push(...fresh);
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, rows);
+    inv.rows = merged;
     closePdf();
     renderInvoices(); touch();
-    toast('Добавлено позиций: ' + fresh.length + (dup ? ', дубликатов пропущено: ' + dup : ''));
+    toast('Добавлено позиций: ' + rows.length + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   /* ---------- Уведомления ---------- */
@@ -630,20 +630,23 @@
   /* ---------- Счета ---------- */
   function isBlankRow(r) { return !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
 
-  // Дедупликация: пропускает строку, у которой совпадает наименование и цена
-  // уже существующей строки в этом счёте (ошибка-дубликат при двойном добавлении).
-  // Кол-во не учитывается — если цена одна, строка считается дубликатом.
-  function dedupRows(existing, incoming) {
-    const seen = new Set(existing.map(r => (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price)));
-    const fresh = [];
-    let dup = 0;
+  // Сложение одинаковых позиций внутри одного счёта: если по наименованию и цене
+  // уже есть строка, к её количеству прибавляем новое (и сумму, если обе есть).
+  function mergeRows(existing, incoming) {
+    const rows = existing.slice();
+    let merged = 0;
     for (const r of incoming) {
       const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price);
-      if (seen.has(key)) { dup += 1; continue; }
-      seen.add(key);
-      fresh.push(r);
+      const found = rows.find(x => (x.name || '').trim().toLowerCase() + '|' + parseNum(x.price) === key);
+      if (found) {
+        found.qty = String(parseNum(found.qty) + parseNum(r.qty));
+        if (found.sum !== '' && r.sum !== '') found.sum = String(parseNum(found.sum) + parseNum(r.sum));
+        merged += 1;
+      } else {
+        rows.push(r);
+      }
     }
-    return { rows: fresh, dup };
+    return { rows, merged };
   }
 
   function rowHtml(r, j) {
@@ -929,11 +932,11 @@
     const all = parsed.rows.map(r => Object.assign(newRow(), r));
     // убираем единственную пустую строку-заготовку
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    const { rows: newRows, dup } = dedupRows(inv.rows, all);
-    inv.rows.push(...newRows);
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, all);
+    inv.rows = merged;
     closePaste();
     renderInvoices(); touch();
-    toast('Добавлено позиций: ' + parsed.rows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : ''));
+    toast('Добавлено позиций: ' + all.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   /* ---------- Проверка заполнения ---------- */
@@ -1151,6 +1154,12 @@
     }
     lines.push({ ok: true, text: mark });
 
+    // Повторы одной позиции в разных счетах — предупреждение (берём из одного)
+    if (res.warnings && res.warnings.length) {
+      const w = res.warnings.map(x => '«' + x.name + '» × ' + fmtQty(x.qty) + ' по цене ' + fmtCents(x.priceCents) + ' ₽ — есть в «' + x.invA + '» и «' + x.invB + '»').join('; ');
+      lines.push({ ok: true, warn: true, text: 'Повторы позиций в разных счетах (' + res.warnings.length + '): ' + w + ' — в КП позицию взяли из одного счёта.' });
+    }
+
     const sup = res.bySupplier.map(g =>
       '<div>' + esc(g.supplier) + ' — ' + g.count + ' поз., ' + (g.priority ? 'без наценки' : '+' + rate(g.effMarkup) + '%') +
       ', ' + fmtCents(g.finalCents) + ' ₽</div>').join('');
@@ -1159,13 +1168,13 @@
   }
   function renderChecks(v) {
     return '<h3>Проверка</h3>' +
-      v.lines.map(l => '<div class="check-line' + (l.ok ? '' : ' bad') + '"><span class="ico">' + (l.ok ? '✓' : '✗') + '</span><span>' + esc(l.text) + '</span></div>').join('') +
+      v.lines.map(l => '<div class="check-line' + (l.ok ? '' : ' bad') + (l.warn ? ' warn' : '') + '"><span class="ico">' + (l.ok ? (l.warn ? '⚠' : '✓') : '✗') + '</span><span>' + esc(l.text) + '</span></div>').join('') +
       '<div class="check-sup">' + v.sup + '</div>';
   }
   function checksAsText() {
     const v = generated && generated.verify;
     if (!v) return '';
-    return 'ПРОВЕРКА\n' + v.lines.map(l => (l.ok ? '✓ ' : '✗ ') + l.text).join('\n');
+    return 'ПРОВЕРКА\n' + v.lines.map(l => (l.ok ? (l.warn ? '⚠ ' : '✓ ') : '✗ ') + l.text).join('\n');
   }
 
   /* ---------- Формирование ---------- */
