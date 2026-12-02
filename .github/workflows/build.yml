@@ -36,6 +36,16 @@ jobs:
       - name: Сборка портативной версии
         run: npm run portable
 
+      - name: Переименование портативного файла
+        # electron-builder на Windows не сохраняет кириллицу в имени артефакта —
+        # переименовываем в «КП-Помощник-<версия>-portable.exe»
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $exe = Get-ChildItem dist\*.exe | Select-Object -First 1
+          Rename-Item $exe.FullName "КП-Помощник-$version-portable.exe"
+          Get-ChildItem dist\*.exe | Select-Object Name, Length
+
       - name: Артефакт
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
