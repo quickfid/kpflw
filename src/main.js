@@ -785,15 +785,21 @@ function readXlsx(filePath) {
   const buf = fs.readFileSync(filePath);
   const zip = readZip(buf);
   let shared = [];
-  let sheetName = 'xl/worksheets/sheet1.xml';
   if (zip.has('xl/sharedStrings.xml')) shared = parseSharedStrings(zip.get('xl/sharedStrings.xml').toString('utf8'));
-  // найти первый лист (sheet1, иначе первый по порядку)
-  if (!zip.has(sheetName)) {
-    const sheets = Array.from(zip.keys()).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort();
-    if (sheets.length) sheetName = sheets[0];
+  // найти все листы (sheet1, sheet2, ...) в порядке файла
+  const sheetNames = Array.from(zip.keys()).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort((a, b) => {
+    const na = parseInt(/sheet(\d+)\.xml$/.exec(a)[1], 10);
+    const nb = parseInt(/sheet(\d+)\.xml$/.exec(b)[1], 10);
+    return na - nb;
+  });
+  if (!sheetNames.length) throw new Error('В файле нет листов');
+  // собрать все листы в один массив строк
+  const allRows = [];
+  for (const name of sheetNames) {
+    const sheetRows = parseSheet(zip.get(name).toString('utf8'), shared);
+    for (const r of sheetRows) if (r && r.length) allRows.push(r);
   }
-  if (!zip.has(sheetName)) throw new Error('В файле нет листов');
-  return parseSheet(zip.get(sheetName).toString('utf8'), shared);
+  return allRows;
 }
 
 /* ---------- Загрузка файла (PDF / Excel / CSV) ---------- */

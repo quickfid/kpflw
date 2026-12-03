@@ -145,4 +145,22 @@ t('xlsx: rich text shared string — собирается текст', () => {
   assert.strictEqual(rows[0], 'Воздуховод круглый Ø315');
 });
 
+t('xlsx: все листы читаются (позиции на втором листе)', () => {
+  const sheet1 = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row></sheetData></worksheet>';
+  const sheet2 = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>12</v></c></row></sheetData></worksheet>';
+  const buf = makeZip([
+    ['[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'],
+    ['xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Лист1" sheetId="1" r:id="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><sheet name="Лист2" sheetId="2" r:id="rId2" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></sheets></workbook>'],
+    ['xl/sharedStrings.xml', '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Воздуховод круглый Ø315</t></si><si><t>шт.</t></si></sst>'],
+    ['xl/worksheets/sheet1.xml', sheet1],
+    ['xl/worksheets/sheet2.xml', sheet2],
+  ]);
+  fs.writeFileSync(TMP + '/test-f.xlsx', buf);
+  const rows = readXlsx(TMP + '/test-f.xlsx');
+  assert.strictEqual(rows.length, 2, 'строки из обоих листов: ' + JSON.stringify(rows));
+  assert.strictEqual(rows[0][0], 'Воздуховод круглый Ø315');
+  assert.strictEqual(rows[1][0], 'Воздуховод круглый Ø315');
+  assert.strictEqual(rows[1][1], '12', 'число со второго листа');
+});
+
 console.log('\nALL XLSX PARSER TESTS PASSED (' + n + ')');

@@ -602,5 +602,31 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('parsePasted: разные разделители (; , |) при загрузке Excel', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    // симуляция загрузки Excel с разделителем ';' и шапкой
+    let rows = [['Наименование', 'Кол-во', 'Ед.', 'Цена'], ['Воздуховод круглый Ø315', '12', 'шт.', '980']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/a.csv', kind: 'csv', text: rows.map(r => r.join(';')).join('\n') }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.$$('#invoices input[data-f="name"]').some(el => el.value.includes('Воздуховод круглый')), 'parsed with ;');
+
+    // разделитель ','
+    rows = [['Наименование', 'Кол-во', 'Ед.', 'Цена'], ['Отвод круглый Ø315 90°', '6', 'шт.', '620']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/b.csv', kind: 'csv', text: rows.map(r => r.join(',')).join('\n') }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.$$('#invoices input[data-f="name"]').some(el => el.value.includes('Отвод круглый')), 'parsed with ,');
+
+    // разделитель '|'
+    rows = [['Наименование', 'Кол-во', 'Ед.', 'Цена'], ['Тройник круглый Ø315', '2', 'шт.', '890']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/c.csv', kind: 'csv', text: rows.map(r => r.join('|')).join('\n') }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.$$('#invoices input[data-f="name"]').some(el => el.value.includes('Тройник круглый')), 'parsed with |');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   console.log('\nALL FEATURE TESTS PASSED (' + n + ')');
 })().catch(e => { console.error(e); process.exit(1); });
