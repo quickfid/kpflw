@@ -56,7 +56,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
 (async () => {
   await t('empty form: no calculation, errors listed', async () => {
     const a = await boot();
-    assert.strictEqual(a.val('#number'), '1000');
+    assert.strictEqual(a.val('#number'), '1');
     assert.ok(a.hidden('#preview'));
     assert.ok(a.hidden('#doc-wrap'));
     a.click('#btn-generate');
@@ -95,13 +95,13 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
   await t('example: full document + checks', async () => {
     const a = await boot();
     a.click('#btn-example');
-    assert.strictEqual(a.val('#number'), '1000');
+    assert.strictEqual(a.val('#number'), '1');
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
     assert.ok(!a.hidden('#preview'));
     assert.ok(!a.hidden('#doc-wrap'));
     const NB = ' '; // text() normalises NBSP to a plain space; raw NBSP is checked separately
-    assert.strictEqual(a.text('#doc .doc-title'), 'Коммерческое предложение № 1000 от ' + a.$('#date').value.split('-').reverse().join('.'));
+    assert.strictEqual(a.text('#doc .doc-title'), 'Коммерческое предложение № 1 от ' + a.$('#date').value.split('-').reverse().join('.'));
     assert.ok(a.text('#doc .bank').includes('ФИЛИАЛ ПАО "БАНК УРАЛСИБ" В Г.САНКТ-ПЕТЕРБУРГ'));
     assert.ok(a.text('#doc .bank').includes('044030706'));
     assert.ok(a.text('#doc .bank').includes('30101810800000000706'));
@@ -145,8 +145,8 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(chk.includes('ООО "Компания "Приоритет" — 3 поз., без наценки, 24' + NB + '500,00 ₽'));
     assert.ok(chk.includes('ООО «ВентКомплект» — 4 поз., +20%, 23' + NB + '304,00 ₽'));
     // номер сохранён как использованный
-    assert.strictEqual(a.text('#btn-next'), 'Новое КП № 1001 →');
-    assert.strictEqual(a.doc.title, 'КП № 1000 от ' + a.$('#date').value.split('-').reverse().join('.'));
+    assert.strictEqual(a.text('#btn-next'), 'Новое КП № 2 →');
+    assert.strictEqual(a.doc.title, 'КП № 1 от ' + a.$('#date').value.split('-').reverse().join('.'));
     assert.deepStrictEqual(a.errors, []);
   });
 
@@ -154,18 +154,18 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     const a = await boot();
     a.click('#btn-example');
     a.click('#btn-generate');
-    assert.strictEqual(a.val('#number'), '1000');
-    assert.strictEqual(a.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1000');
+    assert.strictEqual(a.val('#number'), '1');
+    assert.strictEqual(a.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1');
     // «Новое КП» — следующий номер, форма чистая
     a.click('#btn-next');
-    assert.strictEqual(a.val('#number'), '1001');
+    assert.strictEqual(a.val('#number'), '2');
     assert.strictEqual(a.val('#buyer'), '');
     assert.ok(a.hidden('#preview'));
     assert.strictEqual(a.$$('.invoice').length, 1);
     assert.strictEqual(a.val('#date'), new Date().toISOString().slice(0, 10));
     // перезагрузка с сохранённым черновиком — тот же номер
     const b = await boot(a.storage());
-    assert.strictEqual(b.val('#number'), '1001');
+    assert.strictEqual(b.val('#number'), '2');
     assert.strictEqual(b.val('#sup-name'), 'ООО "Компания "Приоритет"');
     // перезагрузка без черновика — следующий свободный номер
     const c = await boot({ 'kp-assistant.lastNumber.v1': '1000' });
@@ -320,7 +320,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     const a = await boot();
     a.click('#btn-example');
     a.click('#btn-generate');
-    assert.ok(a.text('#doc .doc-title').includes('Коммерческое предложение № 1000'), a.text('#doc .doc-title'));
+    assert.ok(a.text('#doc .doc-title').includes('Коммерческое предложение № 1'), a.text('#doc .doc-title'));
     assert.ok(a.text('#doc [data-total]'), 'total present');
     assert.ok(a.text('#doc [data-vat]'), 'vat present');
     assert.ok(a.text('#doc [data-words]'), 'words present');
@@ -388,8 +388,28 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.strictEqual(b.$$('.invoice')[1].querySelector('[data-f="supplier"]').value, 'ООО «Поставщик 2»');
     // битый черновик — приложение всё равно открывается
     const c = await boot({ 'kp-assistant.draft.v1': '{oops' });
-    assert.strictEqual(c.val('#number'), '1000');
+    assert.strictEqual(c.val('#number'), '1');
     assert.deepStrictEqual(c.errors, []);
+  });
+
+  await t('responsible surname: prompt at startup replaces manager signer', async () => {
+    // первый запуск — модальное окно фамилии открыто
+    const a = await boot();
+    assert.ok(!a.hidden('#resp-overlay'), 'modal should open on first run');
+    assert.strictEqual(a.val('#number'), '1', 'numbering starts from 1');
+    // ввод фамилии и сохранение
+    a.setVal('#resp-input', 'Иванов');
+    a.click('#resp-ok');
+    assert.ok(a.hidden('#resp-overlay'), 'modal closed');
+    assert.strictEqual(JSON.parse(a.storage()['kp-assistant.responsible.v1']), 'Иванов');
+    // фамилия подставляется в подпись менеджера вместо дефолтного значения
+    a.click('#btn-example');
+    a.click('#btn-generate');
+    assert.ok(a.text('#doc .signs').includes('Менеджер Иванов'), a.text('#doc .signs'));
+    assert.ok(!a.text('#doc .signs').includes('Пономарев'), 'default manager replaced');
+    // при повторном запуске с сохранённой фамилией окно не появляется
+    const b = await boot({ 'kp-assistant.responsible.v1': JSON.stringify('Иванов') });
+    assert.ok(b.hidden('#resp-overlay'), 'modal not shown when already set');
   });
 
   console.log('\nALL UI TESTS PASSED (' + n + ')');

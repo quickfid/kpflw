@@ -24,6 +24,23 @@
   }
   button, input, select, textarea { font: inherit; color: inherit; }
 
+  /* ---------- Фото ответственного (левый нижний угол, размытый фон) ---------- */
+  .photo-mark {
+    position: fixed; left: 0; bottom: 0; z-index: 5;
+    height: 150px; width: 190px; overflow: hidden; pointer-events: none;
+  }
+  .photo-mark::before {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(120% 120% at 15% 100%, rgba(255,255,255,.92) 0%, rgba(238,241,245,.55) 45%, rgba(238,241,245,0) 72%);
+  }
+  .photo-mark img {
+    position: absolute; left: -10px; bottom: -10px;
+    height: 130px; width: auto; max-width: none;
+    border-radius: 10px 0 0 0;
+    box-shadow: 0 4px 18px rgba(17, 24, 39, .18);
+    object-fit: cover; object-position: center top;
+  }
+
   /* ---------- Верхняя панель ---------- */
   .topbar { background: #fff; border-bottom: 1px solid var(--line); }
   .topbar-inner {

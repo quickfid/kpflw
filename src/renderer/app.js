@@ -24,6 +24,7 @@
     draft: 'kp-assistant.draft.v1', last: 'kp-assistant.lastNumber.v1', suppliers: 'kp-assistant.suppliers.v1',
     rules: 'kp-assistant.rules.v1', profiles: 'kp-assistant.profiles.v1', templates: 'kp-assistant.templates.v1',
     registry: 'kp-assistant.registry.v1', sheetUrl: 'kp-assistant.sheetUrl.v1',
+    responsible: 'kp-assistant.responsible.v1',
   };
   /* Таблица реестра в Google Sheets (можно заменить в окне реестра) */
   const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1C9-9oIB-64Hu3PTFzKivmqMKjP8ok-TRYn2jFds8qK4/edit';
@@ -64,7 +65,7 @@
       return true;
     } catch (e) { return false; }
   }
-  function lastNumber() { const n = parseInt(lsGet(LS.last, 999), 10); return Number.isFinite(n) ? n : 999; }
+  function lastNumber() { const n = parseInt(lsGet(LS.last, 0), 10); return Number.isFinite(n) ? n : 0; }
   function nextNumber() { return String(lastNumber() + 1); }
 
   /* ---------- Состояние ---------- */
@@ -77,7 +78,7 @@
       buyer: '',
       delivery: { included: '', cost: '', where: '', term: '', asLine: false },
       payment: { type: '', percent: '', term: '', rest: '' },
-      signers: Object.assign({}, DEFAULT_SIGNERS),
+      signers: Object.assign({}, DEFAULT_SIGNERS, getResponsible() ? { manager: getResponsible() } : {}),
       invoices: [newInvoice()],
     };
   }
@@ -366,6 +367,29 @@
   function saveRegistry(list) {
     if (lsSet(LS.registry, list)) return true;
     return lsSet(LS.registry, list.map(e => Object.assign({}, e, { snapshot: null })));   // не хватило места — без черновиков
+  }
+  /* Папка реестра КП на рабочем столе: <рабочий стол>/Реестр КП */
+  const REGISTRY_DIR_NAME = 'Реестр КП';
+  async function registryFolder() {
+    let desk = '';
+    if (window.kp && window.kp.desktop) {
+      const r = await window.kp.desktop();
+      if (r && r.ok && r.path) desk = r.path;
+    }
+    if (!desk) desk = '';
+    return desk ? (desk.replace(/[\\/]+$/, '') + '/' + REGISTRY_DIR_NAME) : '';
+  }
+  /* Выгрузить готовый документ в папку реестра (без диалога). */
+  async function exportKpToDesktop() {
+    if (!generated) return;
+    if (!window.kp || !window.kp.saveToFolder) return;
+    const folder = await registryFolder();
+    if (!folder) return;
+    const html = buildDocHtml();
+    if (!html) return;
+    const fname = 'КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.html';
+    const res = await window.kp.saveToFolder(folder, fname, html);
+    if (res && res.ok) toast('КП выгружено в папку реестра');
   }
   function oneLine(s) { return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(); }
   function plainMoney(cents) { return (Math.round(cents) / 100).toFixed(2).replace('.', ','); }
@@ -1351,6 +1375,7 @@
     state.invoices.forEach(i => { if (i.supplier.trim()) known.add(i.supplier.trim()); });
     lsSet(LS.suppliers, Array.from(known).slice(-200));
     upsertRegistry(res);
+    exportKpToDesktop();   // выгружаем документ в папку «Реестр КП» на рабочем столе
     document.title = 'КП № ' + state.number + ' от ' + isoToRu(state.date);
     $('#btn-next').textContent = 'Новое КП № ' + (n + 1) + ' →';
     autosave();
@@ -1454,11 +1479,29 @@
     toast('Пример заполнен — нажмите «Сформировать КП»');
   }
 
+  /* ---------- Ответственный (фамилия при запуске) ---------- */
+  function getResponsible() { return String(lsGet(LS.responsible, '') || '').trim(); }
+  function applyResponsible(surname) {
+    const v = (surname || '').trim();
+    if (v) state.signers.manager = v;   // заменяем «Пономарёв А. А.» на указанную фамилию
+    syncFormFromState();
+  }
+  function openResponsibleModal() {
+    $('#resp-input').value = getResponsible();
+    $('#resp-overlay').hidden = false;
+    setTimeout(() => $('#resp-input').focus(), 30);
+  }
+  function closeResponsibleModal() { $('#resp-overlay').hidden = true; }
+
   /* ---------- Запуск ---------- */
+  // подставляем сохранённую фамилию ответственного вместо дефолтного менеджера
+  applyResponsible(getResponsible());
   bindStatic();
   syncFormFromState();
   renderInvoices();
   updateRegistryButton();
+  // при запуске предлагаем вписать фамилию ответственного (если ещё не указана)
+  if (!getResponsible()) openResponsibleModal();
 
   $('#invoices').addEventListener('input', onInvoicesInput);
   $('#invoices').addEventListener('change', onInvoicesInput);
@@ -1490,6 +1533,17 @@
   $('#settings-ok').addEventListener('click', saveSettings);
   $('#settings-overlay').addEventListener('click', e => { if (e.target === $('#settings-overlay')) closeSettings(); });
 
+  /* Запрос фамилии ответственного при запуске */
+  $('#resp-ok').addEventListener('click', () => {
+    const v = $('#resp-input').value.trim();
+    if (v) lsSet(LS.responsible, v);
+    applyResponsible(v);
+    closeResponsibleModal();
+    toast(v ? 'Фамилия ответственного: ' + v : 'Фамилия не указана');
+  });
+  $('#resp-skip').addEventListener('click', () => { closeResponsibleModal(); });
+  $('#resp-overlay').addEventListener('click', e => { if (e.target === $('#resp-overlay')) closeResponsibleModal(); });
+
   /* Реестр */
   $('#btn-registry').addEventListener('click', openRegistry);
   $('#registry-close').addEventListener('click', closeRegistry);
@@ -1508,6 +1562,15 @@
     else window.open(url, '_blank', 'noopener');
   });
   $('#registry-overlay').addEventListener('click', e => { if (e.target === $('#registry-overlay')) closeRegistry(); });
+
+  /* Открыть папку реестра КП на рабочем столе */
+  $('#registry-open-folder').addEventListener('click', async () => {
+    if (!window.kp || !window.kp.openFolder) return;
+    const folder = await registryFolder();
+    if (!folder) { toast('Не удалось определить папку реестра'); return; }
+    const res = await window.kp.openFolder(folder);
+    if (!res || !res.ok) toast('Не удалось открыть папку: ' + ((res && res.error) || ''));
+  });
 
   /* Разбор PDF-счёта */
   $('#pdf-cancel').addEventListener('click', closePdf);

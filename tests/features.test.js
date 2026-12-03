@@ -252,7 +252,7 @@ const parseCsvLine = line => {
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (1)');
     const reg = JSON.parse(a.storage()['kp-assistant.registry.v1']);
     assert.strictEqual(reg.length, 1);
-    assert.strictEqual(reg[0].number, '1000');
+    assert.strictEqual(reg[0].number, '1');
     assert.strictEqual(reg[0].count, 12);
     assert.strictEqual(reg[0].pct, 20);
     assert.strictEqual(reg[0].totalCents, 8048000);
@@ -263,18 +263,18 @@ const parseCsvLine = line => {
 
     // второе КП
     a.click('#btn-example');
-    assert.strictEqual(a.val('#number'), '1001');
+    assert.strictEqual(a.val('#number'), '2');
     a.setVal('#buyer', 'ООО «Василёк»');
     a.click('#btn-generate');
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (2)');
 
     a.click('#btn-registry');
     assert.ok(!a.hidden('#registry-overlay'));
-    assert.deepStrictEqual(a.$$('#registry-body tr').map(tr => norm(tr.children[0].textContent)), ['1000', '1001']);
+    assert.deepStrictEqual(a.$$('#registry-body tr').map(tr => norm(tr.children[0].textContent)), ['1', '2']);
     assert.strictEqual(a.val('#sheet-url'), 'https://docs.google.com/spreadsheets/d/1C9-9oIB-64Hu3PTFzKivmqMKjP8ok-TRYn2jFds8qK4/edit');
     a.setVal('#registry-search', 'васил');
-    assert.deepStrictEqual(a.$$('#registry-body tr').map(tr => norm(tr.children[0].textContent)), ['1001']);
-    a.setVal('#registry-search', '1000');
+    assert.deepStrictEqual(a.$$('#registry-body tr').map(tr => norm(tr.children[0].textContent)), ['2']);
+    a.setVal('#registry-search', '1');
     assert.strictEqual(norm(a.$('#registry-body tr').children[5].textContent), '80' + NB + '480,00');
     a.setVal('#registry-search', 'zzz');
     assert.ok(a.text('#registry-body').includes('Пока нет'));
@@ -286,7 +286,7 @@ const parseCsvLine = line => {
     assert.ok(a.text('#toast').includes('Google Sheets'));
     const row = a.win.__copied.split('\t');
     assert.strictEqual(row.length, 11);
-    assert.strictEqual(row[0], '1000');
+    assert.strictEqual(row[0], '1');
     assert.strictEqual(row[1], a.$('#date').value.split('-').reverse().join('.'));
     assert.strictEqual(row[2], 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1');
     assert.deepStrictEqual(row.slice(3, 7), ['12', '20', '80480,00', '14512,79']);
@@ -296,12 +296,12 @@ const parseCsvLine = line => {
     // «Открыть» возвращает КП в форму
     a.click('#registry-close');
     a.click('#btn-new');
-    assert.strictEqual(a.val('#number'), '1002');
+    assert.strictEqual(a.val('#number'), '3');
     assert.ok(a.hidden('#preview'));
     a.click('#btn-registry');
     a.$$('#registry-body [data-act="reg-open"]')[0].click();
     assert.ok(a.hidden('#registry-overlay'));
-    assert.strictEqual(a.val('#number'), '1000');
+    assert.strictEqual(a.val('#number'), '1');
     assert.ok(!a.hidden('#preview'));
     assert.strictEqual(a.$$('#doc .items tbody tr').length, 12);
     assert.ok(a.text('#doc .parties').includes('Ромашка'));
@@ -348,7 +348,7 @@ const parseCsvLine = line => {
     assert.strictEqual(reg[0], '№ КП;Дата;Покупатель;Позиций;Наценка, %;Итого с НДС, ₽;В т.ч. НДС, ₽;Поставщики;Доставка;Срок поставки;Оплата');
     const cells = parseCsvLine(reg[1]);
     assert.strictEqual(cells.length, 11);
-    assert.strictEqual(cells[0], '1000');
+    assert.strictEqual(cells[0], '1');
     assert.strictEqual(cells[2], 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1');
     assert.strictEqual(cells[3], '12');
     assert.strictEqual(cells[4], '20');

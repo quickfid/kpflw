@@ -141,6 +141,32 @@ ipcMain.handle('save-file', async (e, filename, content) => {
   return { canceled: false, filePath };
 });
 
+/* Сохранение в указанную папку без диалога (реестр КП на рабочем столе).
+   Создаёт папку, если её нет, перезаписывает файл с таким именем. */
+ipcMain.handle('save-to-folder', async (e, folder, filename, content) => {
+  try {
+    if (!folder) return { ok: false, error: 'нет папки' };
+    fs.mkdirSync(folder, { recursive: true });
+    const filePath = path.join(folder, filename);
+    fs.writeFileSync(filePath, content, 'utf8');
+    return { ok: true, filePath };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+/* Открытие папки в файловом explorer'е */
+ipcMain.handle('open-folder', async (e, folder) => {
+  try { if (folder) shell.openPath(folder); return { ok: true }; }
+  catch (err) { return { ok: false, error: err.message }; }
+});
+
+/* Путъ к папке «Рабочий стол» */
+ipcMain.handle('desktop-path', () => {
+  try { return { ok: true, path: app.getPath('desktop') }; }
+  catch (e) { return { ok: false, path: '' }; }
+});
+
 /* ---------- Открытие PDF-счета ---------- */
 ipcMain.handle('pick-pdf', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({
