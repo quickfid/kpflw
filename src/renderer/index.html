@@ -28,7 +28,7 @@
 </header>
 
 <main class="wrap no-print" id="editor">
-  <p class="lead">Заполните покупателя и три вопроса, добавьте позиции из счетов поставщиков и нажмите «Сформировать КП».</p>
+  <p class="lead">Номер, дата и хотя бы одна позиция обязательны. Покупатель, условия поставки/оплаты/доставки и названия поставщиков — по желанию: КП формируется и без них.</p>
 
   <section class="card" id="sec-buyer">
     <h2><span class="step">1</span> Покупатель</h2>
@@ -42,14 +42,14 @@
         <input id="date" type="date">
       </div>
       <div class="field col-12">
-        <label for="buyer">Покупатель</label>
+        <label for="buyer">Покупатель <span class="tag opt">необязательно</span></label>
         <textarea id="buyer" rows="2" placeholder="ООО «Ромашка», ИНН, КПП, адрес"></textarea>
       </div>
     </div>
   </section>
 
   <section class="card" id="sec-delivery">
-    <h2><span class="step">2</span> Условия поставки</h2>
+    <h2><span class="step">2</span> Условия поставки <span class="tag opt">необязательно</span></h2>
     <div class="grid">
       <div class="field col-3">
         <span class="lbl">Доставка</span>
@@ -74,7 +74,7 @@
   </section>
 
   <section class="card" id="sec-payment">
-    <h2><span class="step">3</span> Условия оплаты</h2>
+    <h2><span class="step">3</span> Условия оплаты <span class="tag opt">необязательно</span></h2>
     <div class="grid">
       <div class="field col-4">
         <label for="payment-type">Тип оплаты</label>
@@ -102,7 +102,7 @@
 
   <section class="card" id="sec-invoices">
     <h2><span class="step">4</span> Счета поставщиков</h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции вводите построчно (Enter — следующее поле, Enter в «Цене» — новая строка) или загрузите из файла. На первом счёте можно поставить «Приоритет» — его позиции без наценки.</p>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика (название поставщика — необязательно). Позиции вводите построчно (Enter — следующее поле, Enter в «Цене» — новая строка) или загрузите из файла. На первом счёте можно поставить «Приоритет» — его позиции без наценки.</p>
     <datalist id="supplier-list"></datalist>
     <div id="invoices"></div>
   </section>

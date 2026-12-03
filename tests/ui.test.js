@@ -62,13 +62,34 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     a.click('#btn-generate');
     assert.ok(!a.hidden('#errors'));
     const err = a.text('#errors');
-    for (const s of ['Покупатель', 'доставка', 'Срок поставки', 'оплаты', 'позицию']) assert.ok(err.includes(s), 'no "' + s + '" in: ' + err);
+    // Покупатель, условия поставки/оплаты/доставки — опциональны; обязательна хотя бы одна позиция
+    assert.ok(err.includes('позицию'), 'no "позицию" in: ' + err);
+    assert.ok(!err.includes('Покупатель'), 'Покупатель должен быть опциональным');
+    assert.ok(!err.includes('доставка'), 'Доставка должна быть опциональной');
+    assert.ok(!err.includes('Срок поставки'), 'Срок поставки должен быть опциональным');
+    assert.ok(!err.includes('оплаты'), 'Оплата должна быть опциональной');
     assert.ok(a.hidden('#preview'));
     assert.ok(a.hidden('#doc-wrap'));
-    assert.ok(a.$('#buyer').classList.contains('invalid'));
-    assert.ok(a.$('#sec-delivery').classList.contains('section-invalid'));
     assert.ok(a.$('#sec-invoices').classList.contains('section-invalid'));
     assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('minimal document: number + date + one position, no buyer/conditions', async () => {
+    const a = await boot();          // старт с пустыми условиями
+    a.setVal('#number', '1000');
+    // очистим реквизиты поставщика — блок сторон должен пропасть
+    a.win.eval("['sup-name','sup-inn','sup-kpp','sup-address','sup-phone','sup-bank','sup-bik','sup-ks','sup-rs'].forEach(function(id){var e=document.getElementById(id); if(e){e.value=''; e.dispatchEvent(new Event('input',{bubbles:true}));}});");
+    // заполним одну позицию без поставщика и условий
+    a.win.eval("(function(){var r=document.querySelector('.invoice [data-row]');var f=r.querySelector('[data-f=\\'name\\']');f.value='Труба';f.dispatchEvent(new Event('input',{bubbles:true}));var q=r.querySelector('[data-f=\\'qty\\']');q.value='10';q.dispatchEvent(new Event('input',{bubbles:true}));var p=r.querySelector('[data-f=\\'price\\']');p.value='1000';p.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#errors'), a.text('#errors'));
+    assert.ok(!a.hidden('#doc-wrap'));
+    assert.ok(a.text('#doc .doc-title').includes('Коммерческое предложение № 1000'), a.text('#doc .doc-title'));
+    assert.ok(a.text('#doc [data-total]'), 'итог присутствует');
+    // нет блоков сторон и условий, если не заполнено
+    assert.ok(!a.$('#doc .parties'), 'нет блока сторон при пустом покупателе/поставщике');
+    assert.ok(!a.$('#doc .cond'), 'нет блока условий при пустых условиях');
+    assert.strictEqual(a.$$('#doc .items tbody tr').length, 1);
   });
 
   await t('example: full document + checks', async () => {
@@ -172,12 +193,12 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.strictEqual(a.win.__printed, 1);
     assert.ok(a.hidden('#stale'));
     assert.ok(a.text('#doc .parties').includes('ООО «Другая»'));
-    // невалидные данные — печать блокируется
+    // очистка опционального поля (покупатель) не блокирует печать
     a.setVal('#buyer', '');
     a.click('#btn-print');
-    assert.strictEqual(a.win.__printed, 1);
-    assert.ok(!a.hidden('#errors'));
-    assert.ok(!a.hidden('#stale'));
+    assert.ok(a.hidden('#errors'));
+    assert.ok(a.hidden('#stale'));
+    assert.strictEqual(a.win.__printed, 2);
   });
 
   await t('manual rows: Enter adds row, badges, priority button', async () => {
@@ -191,7 +212,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     setField(row, 'qty', '2');
     setField(row, 'unit', 'шт.');
     setField(row, 'price', '1 000,00');
-    assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('укажите поставщика'));
+    assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('поставщик не указан'));
     assert.strictEqual(inv().querySelector('[data-role="meta"]').textContent, 'Позиций: 1 · Сумма по счёту: 2\u00A0000,00 ₽');
     // Enter на последнем поле последней строки -> новая строка
     row.querySelector('[data-f="price"]').dispatchEvent(new a.win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

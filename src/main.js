@@ -69,6 +69,16 @@ function makeNetTransport() {
 
 const isDev = !app.isPackaged && process.env.KP_DEV === '1';
 
+/* ---------- Оптимизация запуска и ОЗУ ----------
+   Приложение — форма без графических нагрузок. GPU-акселерация Chromium
+   тратит время на инициализацию подсистемы и дольше держит ОЗУ.
+   Печать/PDF используют software-render, поэтому отключение безопасно и
+   ускоряет старт, снижая пороговое потребление памяти. */
+if (!isDev) {
+  app.disableHardwareAcceleration();
+}
+app.commandLine.appendSwitch('disable-gpu-compositing');
+
 /* ---------- Хранилище ---------- */
 let storeFile = null;
 
