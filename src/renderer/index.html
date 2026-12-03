@@ -16,26 +16,22 @@
       <span class="brand-mark">КП</span>
       <div>
         <div class="brand-title">Помощник по КП</div>
-        <div class="brand-sub">Работает офлайн в одном файле · данные никуда не отправляются</div>
+        <div class="brand-sub">Работает офлайн · данные никуда не отправляются</div>
       </div>
     </div>
     <div class="topbar-actions">
-      <button class="btn" id="btn-example" title="Заполнить демонстрационными данными">Пример</button>
       <button class="btn" id="btn-registry" title="История сформированных КП">Реестр КП</button>
-      <button class="btn" id="btn-settings" title="Наценки, порог, НДС">Настройки</button>
-      <button class="btn" id="btn-open" title="Загрузить ранее сохранённый черновик (JSON)">Открыть черновик</button>
-      <button class="btn" id="btn-save" title="Сохранить черновик в файл (JSON)">Сохранить черновик</button>
+      <button class="btn" id="btn-settings" title="Наценки, порог, НДС и AI">Настройки</button>
       <button class="btn" id="btn-new" title="Следующий номер, чистая форма">Новое КП</button>
-      <input type="file" id="file-open" accept=".json,application/json" hidden>
     </div>
   </div>
 </header>
 
 <main class="wrap no-print" id="editor">
-  <p class="lead">Заполните покупателя и условия, добавьте позиции из счетов поставщиков и нажмите «Сформировать КП». Пока обязательные поля не заполнены, расчёт не выполняется.</p>
+  <p class="lead">Заполните покупателя и три вопроса, добавьте позиции из счетов поставщиков и нажмите «Сформировать КП».</p>
 
   <section class="card" id="sec-buyer">
-    <h2><span class="step">1</span> КП и покупатель <span class="tag req">обязательно</span></h2>
+    <h2><span class="step">1</span> Покупатель</h2>
     <div class="grid">
       <div class="field col-3">
         <label for="number">Номер КП</label>
@@ -46,40 +42,19 @@
         <input id="date" type="date">
       </div>
       <div class="field col-12">
-        <label for="buyer">Покупатель (название или реквизиты)</label>
-        <textarea id="buyer" rows="3" placeholder="ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1"></textarea>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" id="sec-templates">
-    <h2>Шаблоны условий <span class="tag opt">необязательно</span></h2>
-    <div class="grid">
-      <div class="field col-6">
-        <label for="tpl-select">Готовый шаблон</label>
-        <div class="inline">
-          <select id="tpl-select"></select>
-          <button class="btn" id="tpl-apply" type="button">Применить</button>
-          <button class="btn danger" id="tpl-delete" type="button">Удалить</button>
-        </div>
-      </div>
-      <div class="field col-6">
-        <label for="tpl-name">Сохранить текущие условия как шаблон</label>
-        <div class="inline">
-          <input id="tpl-name" type="text" placeholder="Название шаблона">
-          <button class="btn" id="tpl-save" type="button">Сохранить</button>
-        </div>
+        <label for="buyer">Покупатель</label>
+        <textarea id="buyer" rows="2" placeholder="ООО «Ромашка», ИНН, КПП, адрес"></textarea>
       </div>
     </div>
   </section>
 
   <section class="card" id="sec-delivery">
-    <h2><span class="step">2</span> Условия поставки <span class="tag req">обязательно</span></h2>
+    <h2><span class="step">2</span> Условия поставки</h2>
     <div class="grid">
       <div class="field col-3">
-        <span class="lbl">Доставка включена?</span>
+        <span class="lbl">Доставка</span>
         <div class="radios" id="delivery-included">
-          <label><input type="radio" name="delivery-included" value="yes"> Да</label>
+          <label><input type="radio" name="delivery-included" value="yes"> Включена</label>
           <label><input type="radio" name="delivery-included" value="no"> Нет</label>
         </div>
       </div>
@@ -88,7 +63,7 @@
         <input id="delivery-cost" type="text" placeholder="5 000,00 или «бесплатно»">
       </div>
       <div class="field col-6" id="f-delivery-where">
-        <label for="delivery-where">Куда</label>
+        <label for="delivery-where">Куда доставить</label>
         <input id="delivery-where" type="text" placeholder="г. Москва, ул. Ленина, д. 1">
       </div>
       <div class="field col-12">
@@ -96,14 +71,10 @@
         <input id="delivery-term" type="text" placeholder="10 рабочих дней с момента оплаты">
       </div>
     </div>
-    <label class="check" id="f-delivery-line">
-      <input type="checkbox" id="delivery-line">
-      Показать доставку отдельной строкой в таблице (войдёт в «Итого с НДС» и в порог наценки)
-    </label>
   </section>
 
   <section class="card" id="sec-payment">
-    <h2><span class="step">3</span> Условия оплаты <span class="tag req">обязательно</span></h2>
+    <h2><span class="step">3</span> Условия оплаты</h2>
     <div class="grid">
       <div class="field col-4">
         <label for="payment-type">Тип оплаты</label>
@@ -120,7 +91,7 @@
       </div>
       <div class="field col-4" id="f-payment-term">
         <label for="payment-term">Срок оплаты</label>
-        <input id="payment-term" type="text" placeholder="в течение 5 рабочих дней с даты выставления счёта">
+        <input id="payment-term" type="text" placeholder="в течение 5 рабочих дней">
       </div>
       <div class="field col-12" id="f-payment-rest">
         <label for="payment-rest">Остаток оплаты (для частичной)</label>
@@ -130,24 +101,19 @@
   </section>
 
   <section class="card" id="sec-invoices">
-    <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), загрузить из файла Excel (кнопка «Загрузить Excel») или разобрать из PDF-счёта (кнопка «Загрузить PDF»). На первом счёте можно поставить отметку «Приоритет» — позиции этого поставщика не получат наценку.</p>
+    <h2><span class="step">4</span> Счета поставщиков</h2>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции вводите построчно (Enter — следующее поле, Enter в «Цене» — новая строка) или загрузите из файла. На первом счёте можно поставить «Приоритет» — его позиции без наценки.</p>
     <datalist id="supplier-list"></datalist>
     <div id="invoices"></div>
   </section>
 
   <section class="card" id="sec-ai">
-    <h2><span class="step">5</span> AI-помощник <span class="tag opt">необязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">DeepSeek помогает быстрее формировать КП. Нужна авторизация в «Настройки → AI-помощник». Действия работают на текущих позициях и условиях.</p>
+    <h2><span class="step">5</span> AI-помощник</h2>
+    <p class="hint" style="margin: -6px 0 12px">DeepSeek помогает быстрее готовить КП. Для начала включите AI в «Настройки → AI-помощник».</p>
     <div class="inline">
-      <button class="btn" id="ai-categorize" type="button" title="Подбрать категории для всех позиций">AI: категории для позиций</button>
-      <button class="btn" id="ai-conditions" type="button" title="AI оформит условия поставки и оплаты по краткому описанию">AI: условия по описанию</button>
-      <button class="btn" id="ai-check" type="button" title="AI проверит формулировки позиций и условия">AI: проверить формулировки</button>
+      <button class="btn" id="ai-categorize" type="button">AI: категории для позиций</button>
+      <button class="btn" id="ai-check" type="button">AI: проверить формулировки</button>
       <span class="hint" id="ai-busy"></span>
-    </div>
-    <div class="field" style="margin-top: 10px">
-      <label for="ai-cond-input">Краткое описание условий (для AI: условия поставки и оплаты)</label>
-      <textarea id="ai-cond-input" rows="2" placeholder="Например: оплата 50/50, доставка включена, срок 10 дней, самовывоз из СПб"></textarea>
     </div>
     <div id="ai-result" hidden style="margin-top: 10px"></div>
   </section>
@@ -162,30 +128,8 @@
     <p class="hint" id="live-note"></p>
   </section>
 
-  <section class="card" id="sec-extra">
-    <h2>Дополнительные условия <span class="tag opt">необязательно</span></h2>
-    <textarea id="extra" rows="2" placeholder="Например: срок действия предложения — 10 дней. Каждая строка будет отдельным пунктом в блоке условий."></textarea>
-  </section>
-
   <details class="card" id="sec-supplier">
-    <summary>Поставщик, банк и подписанты — по умолчанию</summary>
-    <div class="grid" style="margin-bottom: 12px">
-      <div class="field col-6">
-        <label for="profile-select">Профиль «от кого»</label>
-        <div class="inline">
-          <select id="profile-select"></select>
-          <button class="btn" id="profile-apply" type="button">Загрузить</button>
-          <button class="btn danger" id="profile-delete" type="button">Удалить</button>
-        </div>
-      </div>
-      <div class="field col-6">
-        <label for="profile-name">Сохранить текущие реквизиты как профиль</label>
-        <div class="inline">
-          <input id="profile-name" type="text" placeholder="Название профиля">
-          <button class="btn" id="profile-save" type="button">Сохранить</button>
-        </div>
-      </div>
-    </div>
+    <summary>Поставщик, банк и подписанты</summary>
     <div class="grid">
       <div class="field col-6"><label for="sup-name">Наименование поставщика</label><input id="sup-name" type="text"></div>
       <div class="field col-3"><label for="sup-inn">ИНН</label><input id="sup-inn" type="text"></div>
@@ -193,7 +137,7 @@
       <div class="field col-6"><label for="sup-address">Адрес</label><input id="sup-address" type="text"></div>
       <div class="field col-6"><label for="sup-phone">Телефоны</label><input id="sup-phone" type="text"></div>
       <div class="field col-6"><label for="sup-bank">Банк получателя</label><input id="sup-bank" type="text"></div>
-      <div class="field col-6"><label for="sup-bik">БИК</label><input id="sup-bik" type="text"></div>
+      <div class="field col-3"><label for="sup-bik">БИК</label><input id="sup-bik" type="text"></div>
       <div class="field col-3"><label for="sup-ks">к/с</label><input id="sup-ks" type="text"></div>
       <div class="field col-3"><label for="sup-rs">р/с</label><input id="sup-rs" type="text"></div>
       <div class="field col-4"><label for="sign-director">Руководитель</label><input id="sign-director" type="text"></div>
@@ -206,6 +150,7 @@
   <div class="generate-bar">
     <div id="errors" class="errors" hidden></div>
     <button class="btn primary big" id="btn-generate" type="button">Сформировать КП</button>
+    <button class="btn" id="btn-example" type="button" title="Заполнить примером">Пример</button>
     <button class="btn" id="btn-clear" type="button" title="Убрать все счета, остальное оставить">Очистить счета</button>
     <span class="hint" id="autosave-note"></span>
   </div>
@@ -213,14 +158,11 @@
 
 <section class="preview no-print" id="preview" hidden>
   <div class="preview-toolbar">
-    <button class="btn" id="btn-print" type="button" title="Нативный диалог печати">Печать</button>
-    <button class="btn primary" id="btn-pdf" type="button" title="Сохранить готовое КП как PDF-файл">Сохранить в PDF</button>
-    <button class="btn" id="btn-excel" type="button" title="Сохранить готовое КП и таблицу позиций в Excel (.xlsx)">Скачать КП (Excel)</button>
-    <button class="btn" id="btn-download" type="button" title="Сохранить готовое КП отдельным HTML-файлом">Скачать КП (HTML)</button>
-    <button class="btn" id="btn-csv" type="button" title="Таблица позиций для Excel">Скачать позиции (CSV)</button>
-    <button class="btn" id="btn-copy-check" type="button">Скопировать проверку</button>
+    <button class="btn" id="btn-print" type="button">Печать</button>
+    <button class="btn primary" id="btn-pdf" type="button">Сохранить в PDF</button>
+    <button class="btn" id="btn-excel" type="button">Скачать КП (Excel)</button>
     <span class="spacer"></span>
-    <button class="btn" id="btn-next" type="button" title="Следующий номер, чистая форма">Новое КП →</button>
+    <button class="btn" id="btn-next" type="button">Новое КП →</button>
   </div>
   <div id="stale" class="stale" hidden>Данные изменились после расчёта. Нажмите «Сформировать КП», чтобы пересчитать документ.</div>
   <div class="card checks" id="checks"></div>
@@ -230,37 +172,31 @@
   <div class="page" id="doc"></div>
 </div>
 
-
 <div class="overlay no-print" id="settings-overlay" hidden>
   <div class="modal">
-    <h3>Настройки расчёта</h3>
-    <p class="hint">По умолчанию: наценка 15%, при итоге меньше 150 000 ₽ — 20%, НДС 22%. «Компания Приоритет» всегда без наценки.</p>
+    <h3>Настройки</h3>
     <div class="grid">
       <div class="field col-3"><label for="rule-markup">Наценка, %</label><input id="rule-markup" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-markup-alt">Наценка при пересчёте, %</label><input id="rule-markup-alt" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-threshold">Порог, ₽</label><input id="rule-threshold" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-vat">НДС, %</label><input id="rule-vat" type="text" inputmode="decimal"></div>
     </div>
-
     <hr class="sep">
-    <h3>AI-помощник (DeepSeek, бесплатно)</h3>
-    <p class="hint">Бесплатная модель DeepSeek помогает распознавать позиции из счёта, подбирать категории и структурировать условия. Нажмите «Войти в DeepSeek» — откроется окно DeepSeek: войдите, затем нажмите «Готово — войти в приложение», и cookie с токеном сохранятся автоматически. Вручную заполнить поля ниже можно, если нужно. Сессия живёт несколько дней — при ошибке перезалогиньтесь.</p>
+    <h3>AI-помощник (DeepSeek)</h3>
+    <p class="hint">Нажмите «Войти в DeepSeek» — откроется окно: войдите и нажмите «Готово — войти в приложение». Cookie и токен сохранятся автоматически.</p>
+    <div class="inline" style="margin-bottom: 10px">
+      <button class="btn primary" id="ai-login" type="button">Войти в DeepSeek</button>
+      <span class="hint" id="ai-status">не настроено</span>
+    </div>
     <div class="grid">
-      <div class="field col-12">
-        <div class="inline">
-          <button class="btn primary" id="ai-login" type="button" title="Откроется окно входа на chat.deepseek.com">Войти в DeepSeek</button>
-          <span class="hint">Откроется окно DeepSeek: войдите, затем нажмите «Готово — войти в приложение». Cookie и токен соберутся автоматически.</span>
-        </div>
-      </div>
-      <div class="field col-12"><label for="ai-cookie">Cookie (заголовок из DevTools → Application → Cookies → chat.deepseek.com)</label><textarea id="ai-cookie" rows="2" placeholder="ds_session_id=...; другой=..."></textarea></div>
-      <div class="field col-12"><label for="ai-token">Токен (userToken из localStorage)</label><input id="ai-token" type="password" placeholder="sk-... или значение userToken"></div>
+      <div class="field col-12"><label for="ai-cookie">Cookie (или оставьте пустым — соберётся автоматически)</label><textarea id="ai-cookie" rows="2" placeholder="ds_session_id=...; другой=..."></textarea></div>
+      <div class="field col-12"><label for="ai-token">Токен (userToken)</label><input id="ai-token" type="password" placeholder="значение userToken"></div>
       <div class="field col-6"><label for="ai-model">Модель</label>
         <select id="ai-model">
           <option value="deepseek-reasoner">deepseek-reasoner (с рассуждением)</option>
           <option value="deepseek-chat">deepseek-chat (быстрее)</option>
         </select>
       </div>
-      <div class="field col-6"><label>Статус</label><div class="static" id="ai-status">не настроено</div></div>
     </div>
     <div class="modal-actions">
       <button class="btn" id="settings-reset" type="button">По умолчанию</button>
@@ -288,7 +224,7 @@
       <label for="sheet-url">Ссылка на таблицу Google Sheets</label>
       <input id="sheet-url" type="text" placeholder="https://docs.google.com/spreadsheets/d/…">
     </div>
-    <p class="hint">Каждое сформированное КП попадает сюда автоматически. «Строка» копирует данные для вставки в Google Sheets, «Открыть» возвращает КП в форму. CSV можно импортировать в таблицу через «Файл → Импорт».</p>
+    <p class="hint">Каждое сформированное КП попадает сюда автоматически. «Строка» копирует данные для вставки в Google Sheets, «Открыть» возвращает КП в форму.</p>
     <div class="modal-actions">
       <button class="btn" id="registry-close" type="button">Закрыть</button>
     </div>
@@ -298,7 +234,7 @@
 <div class="overlay no-print" id="pdf-overlay" hidden>
   <div class="modal wide">
     <h3>Разбор счёта (PDF, фото, скан)</h3>
-    <p class="hint">Вставьте текст счёта (Ctrl+V) или открыте PDF-файл. Программа найдёт строки вида «наименование — количество — ед. — цена — сумма». Если у вас фото или скан — нажмите «Распознать фото»: нейросеть (Tesseract.js, работает локально) прочитает текст, затем он попадёт в это же поле.</p>
+    <p class="hint">Вставьте текст счёта (Ctrl+V) или откройте PDF-файл. Найдутся строки вида «наименование — количество — ед. — цена — сумма». Для фото или скан нажмите «Распознать фото».</p>
     <textarea id="pdf-text" placeholder="Поставщик: ООО «ВентКомплект» ИНН 7810000000&#10;1 Воздуховод круглый Ø315 L=1000 12 шт. 980,00 11 760,00&#10;2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00"></textarea>
     <div class="modal-actions" style="margin-top: 8px">
       <span class="hint" id="pdf-info"></span>

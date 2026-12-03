@@ -27,17 +27,6 @@
   };
   /* Таблица реестра в Google Sheets (можно заменить в окне реестра) */
   const DEFAULT_SHEET_URL = 'https://docs.google.com/spreadsheets/d/1C9-9oIB-64Hu3PTFzKivmqMKjP8ok-TRYn2jFds8qK4/edit';
-  const DEFAULT_TEMPLATES = [
-    { id: 't-prepay', name: 'Предоплата 100% · доставка включена',
-      delivery: { included: 'yes', cost: '', where: '', term: '10 рабочих дней с момента оплаты', asLine: false },
-      payment: { type: 'prepay', percent: '100', term: 'в течение 5 рабочих дней с даты выставления счёта', rest: '' }, extra: '' },
-    { id: 't-half', name: '50/50 · самовывоз',
-      delivery: { included: 'no', cost: '', where: '', term: '5 рабочих дней с момента оплаты', asLine: false },
-      payment: { type: 'partial', percent: '50', term: 'в течение 3 рабочих дней с даты выставления счёта', rest: 'по факту поставки в течение 5 рабочих дней' }, extra: '' },
-    { id: 't-post', name: 'По факту · доставка включена',
-      delivery: { included: 'yes', cost: '', where: '', term: '10 рабочих дней с момента подписания договора', asLine: false },
-      payment: { type: 'postpay', percent: '', term: 'в течение 5 рабочих дней с момента поставки', rest: '' }, extra: '' },
-  ];
   const REG_HEADERS = ['№ КП', 'Дата', 'Покупатель', 'Позиций', 'Наценка, %', 'Итого с НДС, ₽', 'В т.ч. НДС, ₽', 'Поставщики', 'Доставка', 'Срок поставки', 'Оплата'];
 
   const $ = (sel, root) => (root || document).querySelector(sel);
@@ -88,7 +77,6 @@
       buyer: '',
       delivery: { included: '', cost: '', where: '', term: '', asLine: false },
       payment: { type: '', percent: '', term: '', rest: '' },
-      extra: '',
       signers: Object.assign({}, DEFAULT_SIGNERS),
       invoices: [newInvoice()],
     };
@@ -100,7 +88,6 @@
     st.number = String(d.number == null ? st.number : d.number);
     st.date = d.date || st.date;
     st.buyer = String(d.buyer || '');
-    st.extra = String(d.extra || '');
     st.supplier = Object.assign({}, DEFAULT_SUPPLIER, d.supplier || {});
     st.delivery = Object.assign({}, st.delivery, d.delivery || {});
     st.payment = Object.assign({}, st.payment, d.payment || {});
@@ -283,39 +270,6 @@
     });
   }
 
-  /* AI: оформление условий по описанию */
-  function aiConditions() {
-    const desc = $('#ai-cond-input') ? $('#ai-cond-input').value.trim() : '';
-    if (!desc) { toast('Впишите краткое описание условий в поле над кнопкой'); return; }
-    const buyer = state.buyer.trim() || '(не указан)';
-    const msg = 'Ты помощник по формированию коммерческого предложения (КП). Помог оформить условия поставки и оплаты.' +
-      'Покупатель: ' + buyer + '.' +
-      'Пользователь хочет ввести условия в краткой форме. Преобразуй их в структурированные условия.' +
-      'Возвращай ТОЛЬКО JSON: {"delivery_included":"yes|no","delivery_cost":"…","delivery_where":"…","delivery_term":"…","payment_type":"prepay|postpay|partial","payment_percent":"…","payment_term":"…","payment_rest":"…","extra":"…"} без пояснений.' +
-      'Если какого-то условия нет — оставь пустым значение.\n\nКраткое описание условий пользователя:\n' + desc;
-    aiCall([{ role: 'user', content: msg }], (err, text) => {
-      if (err) { aiResult(err.message, true); return; }
-      const json = aiExtract(text);
-      if (!json) { aiResult('AI вернул некорректный JSON: ' + String(text).slice(0, 200), true); return; }
-      if (json.delivery_included) {
-        state.delivery.included = json.delivery_included === 'yes' ? 'yes' : 'no';
-        state.delivery.cost = json.delivery_cost || '';
-        state.delivery.where = json.delivery_where || '';
-        state.delivery.term = json.delivery_term || '';
-      }
-      if (json.payment_type) {
-        state.payment.type = json.payment_type;
-        state.payment.percent = json.payment_percent || '';
-        state.payment.term = json.payment_term || '';
-        state.payment.rest = json.payment_rest || '';
-      }
-      if (json.extra) state.extra = json.extra;
-      syncFormFromState();
-      renderInvoices();
-      aiResult('Условия оформлены AI. Проверьте поля и нажмите «Сформировать КП».', false);
-    });
-  }
-
   /* AI: проверка формулировок */
   function aiCheck() {
     const positions = aiCollectPositions();
@@ -404,92 +358,6 @@
     $('#rule-vat').value = String(DEFAULT_RULES.vat);
   }
 
-  /* ---------- Профили «от кого» ---------- */
-  function defaultProfiles() {
-    return [{ id: 'p-default', name: 'Приоритет', supplier: Object.assign({}, DEFAULT_SUPPLIER), signers: Object.assign({}, DEFAULT_SIGNERS) }];
-  }
-  function loadProfiles() {
-    const list = lsGet(LS.profiles, null);
-    if (!Array.isArray(list) || !list.length) return defaultProfiles();
-    return list.map(p => ({
-      id: String(p.id || uid()), name: String(p.name || 'Профиль'),
-      supplier: Object.assign({}, DEFAULT_SUPPLIER, p.supplier || {}),
-      signers: Object.assign({}, DEFAULT_SIGNERS, p.signers || {}),
-    }));
-  }
-  let profiles = loadProfiles();
-  function renderProfiles(selected) {
-    $('#profile-select').innerHTML = profiles.map(p => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join('');
-    if (selected) $('#profile-select').value = selected;
-  }
-  function applyProfile() {
-    const p = profiles.find(x => x.id === $('#profile-select').value);
-    if (!p) return;
-    state.supplier = Object.assign({}, p.supplier);
-    state.signers = Object.assign({}, p.signers);
-    syncFormFromState(); touch();
-    toast('Профиль «' + p.name + '» загружен');
-  }
-  function saveProfile() {
-    const name = $('#profile-name').value.trim();
-    if (!name) { toast('Введите название профиля'); $('#profile-name').focus(); return; }
-    const data = { supplier: Object.assign({}, state.supplier), signers: Object.assign({}, state.signers) };
-    let p = profiles.find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (p) { p.name = name; p.supplier = data.supplier; p.signers = data.signers; }
-    else { p = { id: uid(), name: name, supplier: data.supplier, signers: data.signers }; profiles.push(p); }
-    lsSet(LS.profiles, profiles);
-    $('#profile-name').value = '';
-    renderProfiles(p.id);
-    toast('Профиль «' + name + '» сохранён');
-  }
-  function deleteProfile() {
-    const id = $('#profile-select').value;
-    if (profiles.length <= 1) { toast('Должен остаться хотя бы один профиль'); return; }
-    profiles = profiles.filter(p => p.id !== id);
-    lsSet(LS.profiles, profiles);
-    renderProfiles();
-    toast('Профиль удалён');
-  }
-
-  /* ---------- Шаблоны условий ---------- */
-  function loadTemplates() {
-    const list = lsGet(LS.templates, null);
-    return Array.isArray(list) ? list : DEFAULT_TEMPLATES;
-  }
-  let templates = loadTemplates();
-  function renderTemplates(selected) {
-    $('#tpl-select').innerHTML = templates.map(t => '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>').join('');
-    if (selected) $('#tpl-select').value = selected;
-  }
-  function applyTemplate() {
-    const t = templates.find(x => x.id === $('#tpl-select').value);
-    if (!t) return;
-    state.delivery = Object.assign({ included: '', cost: '', where: '', term: '', asLine: false }, t.delivery);
-    state.payment = Object.assign({ type: '', percent: '', term: '', rest: '' }, t.payment);
-    state.extra = t.extra || '';
-    syncFormFromState(); touch();
-    toast('Шаблон «' + t.name + '» применён');
-  }
-  function saveTemplate() {
-    const name = $('#tpl-name').value.trim();
-    if (!name) { toast('Введите название шаблона'); $('#tpl-name').focus(); return; }
-    const data = { delivery: Object.assign({}, state.delivery), payment: Object.assign({}, state.payment), extra: state.extra };
-    let t = templates.find(x => x.name.toLowerCase() === name.toLowerCase());
-    if (t) { t.name = name; t.delivery = data.delivery; t.payment = data.payment; t.extra = data.extra; }
-    else { t = { id: uid(), name: name, delivery: data.delivery, payment: data.payment, extra: data.extra }; templates.push(t); }
-    lsSet(LS.templates, templates);
-    $('#tpl-name').value = '';
-    renderTemplates(t.id);
-    toast('Шаблон «' + name + '» сохранён');
-  }
-  function deleteTemplate() {
-    const id = $('#tpl-select').value;
-    templates = templates.filter(t => t.id !== id);
-    lsSet(LS.templates, templates);
-    renderTemplates();
-    toast('Шаблон удалён');
-  }
-
   /* ---------- Реестр КП ---------- */
   function loadRegistry() {
     const list = lsGet(LS.registry, []);
@@ -562,6 +430,19 @@
     const e = loadRegistry().find(x => String(x.number) === String(num));
     if (e) copyText(regRowValues(e).join('\t'), 'Строка скопирована — вставьте в Google Sheets');
   }
+  function copyText(text, okMsg) {
+    const done = () => toast(okMsg || 'Скопировано');
+    if (window.kp && window.kp.copy) { window.kp.copy(text, done); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+    else fallbackCopy(text, done);
+  }
+  function fallbackCopy(text, done) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('Не удалось скопировать'); }
+    ta.remove();
+  }
   function deleteRegEntry(num) {
     saveRegistry(loadRegistry().filter(e => String(e.number) !== String(num)));
     renderRegistry(); updateRegistryButton();
@@ -588,14 +469,6 @@
     return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function toCsv(rows) { return '\uFEFF' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'); }
-  function exportItemsCsv() {
-    if (!generated) return;
-    if (stale && !generate(true)) return;
-    const rows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС', 'Поставщик', 'Категория']];
-    generated.res.items.forEach(it => rows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents),
-      it.origin === 'delivery' ? 'Доставка' : it.supplier, CATEGORIES[it.category]]));
-    download('КП-' + state.number + '_позиции.csv', toCsv(rows), 'text/csv;charset=utf-8');
-  }
   function exportRegistryCsv() {
     download('Реестр-КП.csv', toCsv([REG_HEADERS].concat(loadRegistry().map(regRowValues))), 'text/csv;charset=utf-8');
   }
@@ -843,13 +716,11 @@
     $('#delivery-cost').value = state.delivery.cost;
     $('#delivery-where').value = state.delivery.where;
     $('#delivery-term').value = state.delivery.term;
-    $('#delivery-line').checked = !!state.delivery.asLine;
     $$('input[name="delivery-included"]').forEach(r => { r.checked = r.value === state.delivery.included; });
     $('#payment-type').value = state.payment.type;
     $('#payment-percent').value = state.payment.percent;
     $('#payment-term').value = state.payment.term;
     $('#payment-rest').value = state.payment.rest;
-    $('#extra').value = state.extra;
     SUP_FIELDS.forEach(k => { $('#sup-' + k).value = state.supplier[k] || ''; });
     SIGN_FIELDS.forEach(k => { $('#sign-' + k).value = state.signers[k] || ''; });
     updateVisibility();
@@ -858,7 +729,6 @@
     const yes = state.delivery.included === 'yes';
     $('#f-delivery-cost').hidden = !yes;
     $('#f-delivery-where').hidden = !yes;
-    $('#f-delivery-line').hidden = !yes;
     const t = state.payment.type;
     $('#f-payment-percent').hidden = !(t === 'prepay' || t === 'partial');
     $('#f-payment-rest').hidden = t !== 'partial';
@@ -876,7 +746,6 @@
     $('#delivery-cost').addEventListener('input', e => { state.delivery.cost = e.target.value; touch(); });
     $('#delivery-where').addEventListener('input', e => { state.delivery.where = e.target.value; touch(); });
     $('#delivery-term').addEventListener('input', e => { state.delivery.term = e.target.value; touch(); });
-    $('#delivery-line').addEventListener('change', e => { state.delivery.asLine = e.target.checked; touch(); });
     $('#payment-type').addEventListener('change', e => {
       state.payment.type = e.target.value;
       if (e.target.value === 'prepay' && !state.payment.percent.trim()) state.payment.percent = '100';
@@ -888,7 +757,6 @@
     $('#payment-percent').addEventListener('input', e => { state.payment.percent = e.target.value; touch(); });
     $('#payment-term').addEventListener('input', e => { state.payment.term = e.target.value; touch(); });
     $('#payment-rest').addEventListener('input', e => { state.payment.rest = e.target.value; touch(); });
-    $('#extra').addEventListener('input', e => { state.extra = e.target.value; touch(); });
     SUP_FIELDS.forEach(k => $('#sup-' + k).addEventListener('input', e => { state.supplier[k] = e.target.value; touch(); }));
     SIGN_FIELDS.forEach(k => $('#sign-' + k).addEventListener('input', e => { state.signers[k] = e.target.value; touch(); }));
     $('#btn-reset-supplier').addEventListener('click', () => {
@@ -1349,8 +1217,6 @@
             '<td class="b-lbl">р/с</td><td class="b-val">' + esc(s.rs) + '</td></tr>' +
       '</table>') : '';
 
-    const extra = state.extra.split('\n').map(l => l.trim()).filter(Boolean)
-      .map(l => '<p>' + esc(l) + '</p>').join('');
     const sign = (role, name) => '<td><div class="sign"><span>' + role + '</span> <span class="line"></span> <span>' + esc(name) + '</span></div></td>';
 
     return '<h1 class="doc-title">Коммерческое предложение № ' + esc(state.number.trim()) + ' от ' + esc(dateRu) + '</h1>' +
@@ -1369,7 +1235,6 @@
         '<p><b>Доставка:</b> ' + esc(deliveryText(state.delivery)) + '</p>' +
         '<p><b>Срок поставки:</b> ' + esc(state.delivery.term.trim()) + '</p>' +
         '<p><b>Оплата:</b> ' + esc(paymentText(state.payment)) + '</p>' +
-        extra +
       '</div>' +
       '<div class="totals">' +
         '<div class="t-row grand"><span>Итого с НДС:</span><span data-total>' + fmtCents(res.totalCents) + '</span></div>' +
@@ -1518,11 +1383,6 @@
       '</style>\n</head>\n<body>\n<div class="toolbar"><button onclick="window.print()">Печать / Сохранить в PDF</button></div>\n' +
       $('#doc').innerHTML + '\n</body>\n</html>';
   }
-  function exportDocHtml() {
-    const html = buildDocHtml();
-    if (!html) return;
-    download(docFileName('html'), html, 'text/html;charset=utf-8');
-  }
   /* Сохранение КП в PDF без диалога печати: документ печатается в основной
      процесс и сохраняется в файл (имя предлагается, можно поменять). */
   function saveDocPdf() {
@@ -1530,27 +1390,6 @@
     if (!html) return;
     if (window.kp && window.kp.printToPdf) window.kp.printToPdf(html, docFileName('pdf'));
     else { toast('PDF-сохранение доступно только в приложении'); }
-  }
-  function saveDraftFile() {
-    download('КП-черновик-' + state.number + '.json', JSON.stringify(state, null, 2), 'application/json');
-  }
-  function openDraftFile(file) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const d = JSON.parse(String(reader.result));
-        if (!d || !Array.isArray(d.invoices)) throw new Error('bad');
-        lsSet(LS.draft, d);
-        const st = loadDraft();
-        if (!st) throw new Error('bad');
-        state = st;
-        resetView();
-        toast('Черновик загружен');
-      } catch (e) {
-        toast('Не удалось прочитать файл черновика');
-      }
-    };
-    reader.readAsText(file);
   }
 
   /* ---------- Новое КП ---------- */
@@ -1586,7 +1425,6 @@
     state.buyer = 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1';
     state.delivery = { included: 'yes', cost: '5 000,00', where: 'г. Москва, ул. Ленина, д. 1', term: '10 рабочих дней с момента оплаты', asLine: false };
     state.payment = { type: 'partial', percent: '50', term: 'в течение 3 рабочих дней с даты выставления счёта', rest: 'по факту поставки в течение 5 рабочих дней' };
-    state.extra = 'Срок действия предложения — 10 дней.';
     state.invoices = [
       { id: uid(), supplier: DEFAULT_SUPPLIER.name, rows: [
         row('Воздуховод прямоугольный 500x300', '10', 'м²', '1 450,00'),
@@ -1617,8 +1455,6 @@
   bindStatic();
   syncFormFromState();
   renderInvoices();
-  renderTemplates();
-  renderProfiles();
   updateRegistryButton();
 
   $('#invoices').addEventListener('input', onInvoicesInput);
@@ -1632,13 +1468,6 @@
   $('#btn-example').addEventListener('click', fillExample);
   $('#btn-new').addEventListener('click', newKp);
   $('#btn-next').addEventListener('click', newKp);
-  $('#btn-save').addEventListener('click', saveDraftFile);
-  $('#btn-open').addEventListener('click', () => $('#file-open').click());
-  $('#file-open').addEventListener('change', e => {
-    const f = e.target.files && e.target.files[0];
-    if (f) openDraftFile(f);
-    e.target.value = '';
-  });
   $('#btn-print').addEventListener('click', () => {
     if (stale && !generate(true)) return;   // не печатаем устаревший документ
     window.print();
@@ -1650,31 +1479,6 @@
   $('#btn-excel').addEventListener('click', () => {
     exportExcel();
   });
-  $('#btn-download').addEventListener('click', () => {
-    if (stale && !generate(true)) return;
-    exportDocHtml();
-  });
-  $('#btn-copy-check').addEventListener('click', () => {
-    const text = checksAsText();
-    if (!text) return;
-    const done = () => toast('Проверка скопирована');
-    if (window.kp && window.kp.copy) window.kp.copy(text, done);
-    else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
-    else fallbackCopy(text, done);
-  });
-  function copyText(text, okMsg) {
-    const done = () => toast(okMsg || 'Скопировано');
-    if (window.kp && window.kp.copy) { window.kp.copy(text, done); return; }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
-    else fallbackCopy(text, done);
-  }
-  function fallbackCopy(text, done) {
-    const ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.select();
-    try { document.execCommand('copy'); done(); } catch (e) { toast('Не удалось скопировать'); }
-    ta.remove();
-  }
 
   /* Настройки расчёта */
   $('#btn-settings').addEventListener('click', openSettings);
@@ -1682,16 +1486,6 @@
   $('#settings-reset').addEventListener('click', resetSettings);
   $('#settings-ok').addEventListener('click', saveSettings);
   $('#settings-overlay').addEventListener('click', e => { if (e.target === $('#settings-overlay')) closeSettings(); });
-
-  /* Шаблоны условий и профили */
-  $('#tpl-apply').addEventListener('click', applyTemplate);
-  $('#tpl-save').addEventListener('click', saveTemplate);
-  $('#tpl-delete').addEventListener('click', deleteTemplate);
-  $('#profile-apply').addEventListener('click', applyProfile);
-  $('#profile-save').addEventListener('click', saveProfile);
-  $('#profile-delete').addEventListener('click', deleteProfile);
-  $('#tpl-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveTemplate(); } });
-  $('#profile-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveProfile(); } });
 
   /* Реестр */
   $('#btn-registry').addEventListener('click', openRegistry);
@@ -1712,9 +1506,6 @@
   });
   $('#registry-overlay').addEventListener('click', e => { if (e.target === $('#registry-overlay')) closeRegistry(); });
 
-  /* Позиции в CSV */
-  $('#btn-csv').addEventListener('click', exportItemsCsv);
-
   /* Разбор PDF-счёта */
   $('#pdf-cancel').addEventListener('click', closePdf);
   bindPdfMarkup();
@@ -1725,7 +1516,6 @@
   $('#pdf-add').addEventListener('click', addPdfRows);
 
   $('#ai-categorize').addEventListener('click', aiCategorize);
-  $('#ai-conditions').addEventListener('click', aiConditions);
   $('#ai-check').addEventListener('click', aiCheck);
   $('#ai-login').addEventListener('click', aiLogin);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });

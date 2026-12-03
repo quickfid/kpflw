@@ -33,12 +33,9 @@ jobs:
       - name: Тесты
         run: npm test
 
-      - name: Сборка портативной версии
-        run: npm run portable
-
-      - name: Загрузка PoW-WASM DeepSeek
-        # WASM-модуль proof-of-work качаем в assets, чтобы AI не зависел
-        # от сетевого скачивания при первом запросе
+      - name: Загрузка PoW-WASM DeepSeek (до сборки, чтобы вошёл в exe)
+        # WASM-модуль proof-of-work качаем в assets ДО сборки, чтобы AI не зависел
+        # от сетевого скачивания при первом запросе (и обходил блок CloudFront)
         shell: pwsh
         run: |
           $dir = "assets/deepseek"
@@ -51,6 +48,9 @@ jobs:
           } catch {
             Write-Host "WARN: не удалось скачать WASM ($($_.Exception.Message)) — AI будет качать при первом запросе"
           }
+
+      - name: Сборка портативной версии
+        run: npm run portable
 
       - name: Переименование портативного файла
         # electron-builder на Windows не сохраняет кириллицу в имени артефакта —

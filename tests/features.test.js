@@ -132,90 +132,6 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
-  await t('condition templates: apply, save, delete', async () => {
-    const a = await boot();
-    assert.deepStrictEqual(a.$$('#tpl-select option').map(o => o.textContent),
-      ['Предоплата 100% · доставка включена', '50/50 · самовывоз', 'По факту · доставка включена']);
-    a.setVal('#tpl-select', 't-half', 'change');
-    a.click('#tpl-apply');
-    assert.ok(a.doc.querySelector('input[name="delivery-included"][value="no"]').checked);
-    assert.ok(a.hidden('#f-delivery-cost'));
-    assert.strictEqual(a.val('#payment-type'), 'partial');
-    assert.strictEqual(a.val('#payment-percent'), '50');
-    assert.strictEqual(a.val('#payment-term'), 'в течение 3 рабочих дней с даты выставления счёта');
-    assert.strictEqual(a.val('#payment-rest'), 'по факту поставки в течение 5 рабочих дней');
-
-    a.setVal('#extra', 'Срок действия — 5 дней.');
-    a.setVal('#tpl-name', 'Тестовый');
-    a.click('#tpl-save');
-    assert.strictEqual(a.$$('#tpl-select option').length, 4);
-    assert.strictEqual(a.$('#tpl-select').selectedOptions[0].textContent, 'Тестовый');
-    assert.strictEqual(a.val('#tpl-name'), '');
-
-    // очистить условия и применить сохранённый шаблон
-    a.setVal('#payment-type', '', 'change');
-    a.setVal('#extra', '');
-    a.setVal('#tpl-select', a.$('#tpl-select').selectedOptions[0].value, 'change');
-    a.click('#tpl-apply');
-    assert.strictEqual(a.val('#payment-type'), 'partial');
-    assert.strictEqual(a.val('#extra'), 'Срок действия — 5 дней.');
-
-    a.click('#tpl-delete');
-    assert.strictEqual(a.$$('#tpl-select option').length, 3);
-    // после перезагрузки шаблон не возвращается
-    const b = await boot(a.storage());
-    assert.strictEqual(b.$$('#tpl-select option').length, 3);
-    assert.deepStrictEqual(a.errors, []);
-    assert.deepStrictEqual(b.errors, []);
-  });
-
-  await t('profiles "от кого": save, load, delete', async () => {
-    const a = await boot();
-    assert.deepStrictEqual(a.$$('#profile-select option').map(o => o.textContent), ['Приоритет']);
-    a.setVal('#sup-name', 'ООО «Тест»');
-    a.setVal('#sup-inn', '7700000001');
-    a.setVal('#sign-director', 'Иванов И. И.');
-    a.setVal('#profile-name', 'ТестПрофиль');
-    a.click('#profile-save');
-    assert.strictEqual(a.$$('#profile-select option').length, 2);
-    const id = a.$('#profile-select').selectedOptions[0].value;
-    assert.strictEqual(a.$('#profile-select').selectedOptions[0].textContent, 'ТестПрофиль');
-
-    a.setVal('#sup-name', 'Другое ООО');
-    a.setVal('#sign-director', 'Петров П. П.');
-    a.setVal('#profile-select', id, 'change');
-    a.click('#profile-apply');
-    assert.strictEqual(a.val('#sup-name'), 'ООО «Тест»');
-    assert.strictEqual(a.val('#sup-inn'), '7700000001');
-    assert.strictEqual(a.val('#sign-director'), 'Иванов И. И.');
-
-    a.setVal('#profile-select', 'p-default', 'change');
-    a.click('#profile-apply');
-    assert.strictEqual(a.val('#sup-name'), 'ООО "Компания "Приоритет"');
-    assert.strictEqual(a.val('#sign-director'), 'Пазюк А. М.');
-
-    // профиль попадает в документ
-    a.setVal('#profile-select', id, 'change');
-    a.click('#profile-apply');
-    a.click('#btn-example');
-    a.setVal('#profile-select', id, 'change');
-    a.click('#profile-apply');
-    a.click('#btn-generate');
-    assert.ok(a.text('#doc .parties').includes('ООО «Тест», ИНН 7700000001'));
-    assert.ok(a.text('#doc .signs').includes('Руководитель Иванов И. И.'));
-
-    // один профиль удалить нельзя
-    const b = await boot(a.storage());
-    assert.strictEqual(b.$$('#profile-select option').length, 2);
-    b.setVal('#profile-select', id, 'change');
-    b.click('#profile-delete');
-    assert.strictEqual(b.$$('#profile-select option').length, 1);
-    b.click('#profile-delete');
-    assert.strictEqual(b.$$('#profile-select option').length, 1);
-    assert.deepStrictEqual(a.errors, []);
-    assert.deepStrictEqual(b.errors, []);
-  });
-
   await t('PDF text parsing: rows are recognised, checked and added to the invoice', async () => {
     const a = await boot();
     a.click('.invoice [data-act="inv-pdf"]');
@@ -420,25 +336,10 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(b.errors, []);
   });
 
-  await t('CSV: positions and registry export', async () => {
+  await t('CSV: registry export', async () => {
     const a = await boot();
     a.click('#btn-example');
     a.click('#btn-generate');
-    a.click('#btn-csv');
-    const blob = a.getCaptured();
-    assert.strictEqual(blob.type, 'text/csv;charset=utf-8');
-    const head = new Uint8Array(await new Promise((res, rej) => {
-      const r = new a.win.FileReader();
-      r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsArrayBuffer(blob.slice(0, 3));
-    }));
-    assert.deepStrictEqual(Array.from(head), [0xEF, 0xBB, 0xBF], 'BOM для Excel');
-    const csv = await readBlob(a.win, blob);
-    const lines = csv.replace(/^\uFEFF/, '').split('\r\n');
-    assert.strictEqual(lines.length, 13);
-    assert.deepStrictEqual(parseCsvLine(lines[0]), ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС', 'Поставщик', 'Категория']);
-    assert.strictEqual(lines[1], '1;Воздуховод круглый Ø315 L=1000;12;шт.;1176,00;14112,00;ООО «ВентКомплект»;Воздуховоды круглые');
-    assert.strictEqual(lines[2], '2;Воздуховод прямоугольный 500x300;10;м²;1450,00;14500,00;"ООО ""Компания ""Приоритет""";Воздуховоды прямоугольные');
-    assert.ok(lines[12].startsWith('12;Изоляция рулонная K-FLEX AIR 10 мм;15;м²;768,00;'));
 
     a.click('#btn-registry');
     a.click('#registry-csv');
@@ -464,9 +365,13 @@ const parseCsvLine = line => {
     a.click('#btn-generate');
     a.setVal('#buyer', 'ООО «Новый покупатель»');
     assert.ok(!a.hidden('#stale'));
-    a.click('#btn-csv');
-    const csv = (await readBlob(a.win, a.getCaptured())).replace(/^\uFEFF/, '');
-    assert.strictEqual(csv.split('\r\n').length, 13);
+    // registry export uses the last generated snapshot; stale persists until «Сформировать КП»
+    a.click('#btn-registry');
+    a.click('#registry-csv');
+    const reg = (await readBlob(a.win, a.getCaptured())).replace(/^\uFEFF/, '');
+    assert.ok(reg.length > 0);
+    assert.ok(!a.hidden('#stale'));
+    a.click('#btn-generate');
     assert.ok(a.hidden('#stale'));
     assert.deepStrictEqual(a.errors, []);
   });

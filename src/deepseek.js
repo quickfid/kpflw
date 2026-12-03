@@ -251,18 +251,23 @@ function baseHeaders(cookieHeader, token) {
 }
 
 class DeepSeekClient {
-  constructor({ cookieHeader, token, wasmPath, cachePath = null, debug = false }) {
+  constructor({ cookieHeader, token, wasmPath, cachePath = null, debug = false, transport = null }) {
     this.cookieHeader = cookieHeader || '';
     this.token = normalizeToken(token || '');
     this.wasmPath = wasmPath || null;
     this.cachePath = cachePath || null;
     this.debug = debug;
+    // transport: функция request(url, {method, headers, body}) → { status, ok, text(), headers }
+    // По умолчанию — global fetch. В Electron-приложении передаётся
+    // transport через Chromium-сетевой стек (net) — это даёт browser TLS
+    // fingerprint и пропускает CloudFront/WAF, блокирующий Node-fetch.
+    this.transport = transport || ((url, opts) => fetch(url, opts));
   }
 
   _headers() { return baseHeaders(this.cookieHeader, this.token); }
 
   async _request(reqPath, { method = 'GET', body } = {}) {
-    const res = await fetch(`${BASE_URL}${reqPath}`, {
+    const res = await this.transport(`${BASE_URL}${reqPath}`, {
       method,
       headers: this._headers(),
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -331,12 +336,12 @@ class DeepSeekClient {
       thinking_enabled: thinkingEnabled,
       search_enabled: searchEnabled,
     };
-    const res = await fetch(`${BASE_URL}${COMPLETION_PATH}`, {
+    const res = await this.transport(`${BASE_URL}${COMPLETION_PATH}`, {
       method: 'POST',
       headers: { ...this._headers(), Accept: 'text/event-stream', 'X-DS-PoW-Response': pow },
       body: JSON.stringify(body),
     });
-    const contentType = String(res.headers.get('content-type') || '');
+    const contentType = String((res.headers && res.headers.get && res.headers.get('content-type')) || '');
     if (!res.ok || !contentType.includes('text/event-stream')) {
       const text = await res.text();
       if (res.status === 403 && /CloudFront|request could not be satisfied|AccessDenied/i.test(text)) {
