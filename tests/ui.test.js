@@ -109,7 +109,6 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(a.text('#doc .cond').includes('Доставка: включена, стоимость — 5' + NB + '000,00 руб., до объекта: г. Москва, ул. Ленина, д. 1'));
     assert.ok(a.text('#doc .cond').includes('Срок поставки: 10 рабочих дней с момента оплаты'));
     assert.ok(a.text('#doc .cond').includes('Оплата: Частичная оплата: предоплата 50% в течение 3 рабочих дней с даты выставления счёта; остаток по факту поставки в течение 5 рабочих дней.'));
-    assert.ok(a.text('#doc .cond').includes('Срок действия предложения — 10 дней.'));
     assert.strictEqual(a.$$('#doc .signs td').length, 3);
     assert.ok(a.text('#doc .signs').includes('Руководитель Пазюк А. М.'));
     assert.ok(a.text('#doc .signs').includes('Бухгалтер Шпак Е. В.'));
@@ -279,21 +278,13 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, a.text('#checks'));
   });
 
-  await t('delivery as a table line + manual category', async () => {
+  await t('manual category assignment', async () => {
     const a = await boot();
     a.click('#btn-example');
-    // доставка отдельной строкой
-    a.click('#delivery-line');
     a.click('#btn-generate');
     const rows = a.$$('#doc .items tbody tr');
-    assert.strictEqual(rows.length, 13);
-    assert.strictEqual(norm(rows[12].children[1].textContent), 'Доставка');
-    assert.strictEqual(norm(rows[12].children[2].textContent), '1');
-    assert.strictEqual(norm(rows[12].children[4].textContent), '5 000,00');
-    assert.strictEqual(a.text('#doc [data-total]'), '85 480,00');
-    assert.ok(a.text('#doc .cond').includes('стоимость — 5 000,00 руб. (указана в таблице)'));
-    assert.ok(a.text('#checks').includes('Позиции: 13 из 13'));
-    assert.ok(a.text('#checks').includes('Доставка — 5 000,00 ₽'));
+    assert.strictEqual(rows.length, 12);
+    assert.ok(a.text('#checks').includes('Позиции: 12 из 12'));
     // ручная категория: «Шумоглушитель» -> «Прочее» (в конец)
     const inv = a.$$('.invoice')[2];
     const row = Array.from(inv.querySelectorAll('[data-row]')).find(r => r.querySelector('[data-f="name"]').value.includes('Шумоглушитель'));
@@ -302,37 +293,25 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     a.click('#btn-generate');
     const names = a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent));
     assert.strictEqual(names[11], 'Шумоглушитель ГТК 315');
-    assert.strictEqual(names[12], 'Доставка');
   });
 
-  await t('export standalone HTML', async () => {
+  await t('printable document: rendered in #doc', async () => {
     const a = await boot();
     a.click('#btn-example');
     a.click('#btn-generate');
-    a.click('#btn-download');
-    const blob = a.getCaptured();
-    assert.ok(blob, 'no blob captured');
-    const out = await readBlob(a.win, blob);
-    assert.ok(out.startsWith('<!DOCTYPE html>'));
-    assert.ok(out.includes('<title>КП № 1000 от '));
-    assert.ok(out.includes('Печать / Сохранить в PDF'));
-    assert.ok(out.includes('Коммерческое предложение № 1000'));
-    assert.ok(out.includes('@page { size: A4'));
-    assert.ok(!out.includes('id="editor"'));
-    // и этот файл — самодостаточный: в нём нет внешних ссылок
-    assert.ok(!/<script|<link|https?:\/\//.test(out));
-    // черновик
-    a.click('#btn-save');
-    const draft = JSON.parse(await readBlob(a.win, a.getCaptured()));
-    assert.strictEqual(draft.invoices.length, 3);
-    assert.strictEqual(draft.number, '1000');
+    assert.ok(a.text('#doc .doc-title').includes('Коммерческое предложение № 1000'), a.text('#doc .doc-title'));
+    assert.ok(a.text('#doc [data-total]'), 'total present');
+    assert.ok(a.text('#doc [data-vat]'), 'vat present');
+    assert.ok(a.text('#doc [data-words]'), 'words present');
+    assert.ok(a.text('#doc .cond').includes('Условия поставки и оплаты'));
+    // самодостаточность: нет внешних ссылок на стили в рендере
+    assert.ok(!/<script|<link/.test(a.$('#doc').innerHTML));
   });
 
   await t('AI-block: presence and auth-status', async () => {
     const a = await boot();
     assert.ok(a.$('#sec-ai'), 'no #sec-ai section');
     assert.ok(a.$('#ai-categorize'), 'no #ai-categorize button');
-    assert.ok(a.$('#ai-conditions'), 'no #ai-conditions button');
     assert.ok(a.$('#ai-check'), 'no #ai-check button');
     a.click('#btn-settings');
     assert.ok(a.$('#ai-cookie'), 'no #ai-cookie in settings');

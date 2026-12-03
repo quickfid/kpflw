@@ -4,9 +4,68 @@
    - хранит данные в файле рядом с программой,
    - открывает PDF-счета и сохраняет КП в PDF без диалога печати.
    ===================================================================== */
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
+
+/* ---------- HTTP-transport через Chromium-сетевой стек (net) ----------
+   CloudFront/WAF на chat.deepseek.com блокирует Node-fetch по TLS
+   fingerprint. Electron `net` использует Chromium-сеть — запрос проходит
+   как настоящий браузер. Возвращает объект, совместимый с fetch-Response
+   (имеет status, ok, headers.get, text() и body.getReader() для SSE). */
+function makeNetTransport() {
+  return async function netTransport(url, { method = 'GET', headers, body } = {}) {
+    return new Promise((resolve, reject) => {
+      const req = net.request(url);
+      const respHeaders = {};
+      let collected = '';
+      const reader = {
+        _resolve: null,
+        _chunks: [],
+        _done: false,
+        async read() {
+          if (this._chunks.length) return { value: this._chunks.shift(), done: false };
+          if (this._done) return { value: undefined, done: true };
+          return new Promise((res) => { this._resolve = res; });
+        },
+        _push(chunk) {
+          if (this._resolve) { this._resolve({ value: chunk, done: false }); this._resolve = null; }
+          else this._chunks.push(chunk);
+        },
+        _finish() {
+          this._done = true;
+          if (this._resolve) { this._resolve({ value: undefined, done: true }); this._resolve = null; }
+        },
+      };
+      req.on('response', (response) => {
+        response.headers.forEach((value, key) => { respHeaders[key] = value; });
+        let controller = null;
+        const stream = new ReadableStream({
+          start(c) { controller = c; },
+        });
+        response.on('data', (chunk) => {
+          collected += chunk.toString('utf8');
+          if (controller) controller.enqueue(chunk);
+        });
+        response.on('end', () => {
+          if (controller) controller.close();
+          resolve({
+            status: response.statusCode,
+            ok: response.statusCode >= 200 && response.statusCode < 300,
+            headers: { get: (k) => respHeaders[k.toLowerCase()] || respHeaders[k] || null },
+            text: async () => collected,
+            body: stream,
+          });
+        });
+        response.on('error', (err) => { if (controller) controller.error(err); reject(err); });
+      });
+      req.on('error', (err) => { reader._finish(); reject(err); });
+      if (headers) for (const [k, v] of Object.entries(headers)) req.setHeader(k, v);
+      if (body !== undefined && body !== null) req.write(body);
+      req.end();
+    });
+  };
+}
 
 const isDev = !app.isPackaged && process.env.KP_DEV === '1';
 
@@ -613,6 +672,7 @@ ipcMain.handle('ai-complete', async (e, messages, opts) => {
       token: auth.token,
       wasmPath: deepseekWasmPath(),
       cachePath: deepseekWasmCachePath(),
+      transport: makeNetTransport(),
     });
     const text = await client.complete({ prompt, modelType, thinkingEnabled: false, searchEnabled: false });
     return { ok: true, text };
