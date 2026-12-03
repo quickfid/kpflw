@@ -147,6 +147,8 @@
     $('#rule-markup-alt').value = rate(rules.markupAlt);
     $('#rule-threshold').value = rate(rules.threshold);
     $('#rule-vat').value = rate(rules.vat);
+    // AI-auth: загружаем из хранилища
+    aiLoadAuth();
     $('#settings-overlay').hidden = false;
   }
   function closeSettings() { $('#settings-overlay').hidden = true; }
@@ -156,10 +158,221 @@
       threshold: $('#rule-threshold').value, vat: $('#rule-vat').value,
     });
     lsSet(LS.rules, rules);
+    // AI-auth сохраняем
+    aiSaveAuth();
     closeSettings();
     renderInvoices();
     if (generated) { stale = true; $('#stale').hidden = false; }
     toast('Настройки расчёта сохранены');
+  }
+  /* ---------- AI-помощник (DeepSeek) ---------- */
+  let aiAuth = { cookieHeader: '', token: '', model: 'deepseek-reasoner' };
+
+  async function aiLoadAuth() {
+    try {
+      const a = await window.kp.aiGetAuth();
+      aiAuth.cookieHeader = a.cookieHeader || '';
+      aiAuth.token = a.token || '';
+    } catch (e) { /* не в приложении — браузере */ }
+    $('#ai-cookie').value = aiAuth.cookieHeader;
+    $('#ai-token').value = aiAuth.token;
+    $('#ai-model').value = aiAuth.model;
+    aiUpdateStatus();
+  }
+  function aiUpdateStatus() {
+    const el = $('#ai-status');
+    if (!el) return;
+    if (aiAuth.cookieHeader && aiAuth.token) {
+      el.textContent = 'настроено';
+      el.className = 'static ok';
+    } else {
+      el.textContent = 'не настроено';
+      el.className = 'static';
+    }
+  }
+  async function aiSaveAuth() {
+    aiAuth.cookieHeader = $('#ai-cookie').value.trim();
+    aiAuth.token = $('#ai-token').value.trim();
+    aiAuth.model = $('#ai-model').value;
+    try { await window.kp.aiSetAuth(aiAuth.cookieHeader, aiAuth.token); } catch (e) { /* браузер */ }
+    aiUpdateStatus();
+  }
+  /* вызов модели; cb(err, text) */
+  async function aiCall(messages, cb) {
+    if (!aiAuth.cookieHeader || !aiAuth.token) {
+      cb(new Error('Не настроена авторизация DeepSeek. Откройте «Настройки → AI-помощник» и укажите cookie + токен.'));
+      return;
+    }
+    if (!window.kp || typeof window.kp.aiComplete !== 'function') {
+      cb(new Error('AI-соединение недоступно. Запущите приложение в портативной сборке (где AI встроена).'));
+      return;
+    }
+    const busy = $('#ai-busy');
+    if (busy) { busy.textContent = 'AI работает…'; }
+    try {
+      const res = await window.kp.aiComplete(messages, { model: aiAuth.model });
+      if (res.ok) cb(null, res.text);
+      else cb(new Error(res.error || 'Ошибка AI'));
+    } catch (e) {
+      cb(e);
+    } finally {
+      if (busy) { busy.textContent = ''; }
+    }
+  }
+
+  function aiCollectPositions() {
+    const out = [];
+    state.invoices.forEach((inv, invIdx) => {
+      inv.rows.forEach((r, idx) => {
+        if (isBlankRow(r)) return;
+        out.push({ key: invIdx + ':' + idx, invoice: invIdx + 1, row: idx + 1, name: r.name, qty: r.qty, unit: r.unit, price: r.price, category: r.category });
+      });
+    });
+    return out;
+  }
+
+  /* AI: подбор категорий для всех позиций */
+  function aiCategorize() {
+    const positions = aiCollectPositions();
+    if (!positions.length) { toast('Нет позиций для анализа'); return; }
+    const list = positions.map((p, i) => (i + 1) + '. ' + (p.name || '(пустое)')).join('\n');
+    const msg = 'Ты помощник по формированию коммерческих предложений (КП) на расходные материалы и комплектующие для систем вентиляции.' +
+      'Есть фиксированный порядок категорий для сортировки: ' + CATEGORIES.join('; ') + '.' +
+      'Проанализируй список позиций и для каждой выбери одну категорию из этого списка (точное совпадение).' +
+      'Если позицию нельзя однозначно отнести — выбери «Прочее».' +
+      'Возвращай ТОЛЬКО JSON: {"items":[{"i":номер,"category":"название категории"}]} без пояснений.\n\nПозиции:\n' + list;
+    aiCall([{ role: 'user', content: msg }], (err, text) => {
+      if (err) { aiResult(err.message, true); return; }
+      const json = aiExtract(text);
+      if (!json || !Array.isArray(json.items)) { aiResult('AI вернул некорректный JSON: ' + String(text).slice(0, 200), true); return; }
+      // применим категории — по позиции по номеру в списке
+      let applied = 0;
+      positions.forEach((p, i) => {
+        const item = json.items.find((it) => Number(it.i) === i + 1);
+        if (item && item.category && CATEGORIES.indexOf(item.category) >= 0) {
+          const [invIdx, rowIdx] = p.key.split(':').map(Number);
+          state.invoices[invIdx].rows[rowIdx].category = item.category;
+          applied++;
+        }
+      });
+      renderInvoices();
+      aiResult('Категории применены к ' + applied + ' позиций.', false);
+    });
+  }
+
+  /* AI: оформление условий по описанию */
+  function aiConditions() {
+    const desc = $('#ai-cond-input') ? $('#ai-cond-input').value.trim() : '';
+    if (!desc) { toast('Впишите краткое описание условий в поле над кнопкой'); return; }
+    const buyer = state.buyer.trim() || '(не указан)';
+    const msg = 'Ты помощник по формированию коммерческого предложения (КП). Помог оформить условия поставки и оплаты.' +
+      'Покупатель: ' + buyer + '.' +
+      'Пользователь хочет ввести условия в краткой форме. Преобразуй их в структурированные условия.' +
+      'Возвращай ТОЛЬКО JSON: {"delivery_included":"yes|no","delivery_cost":"…","delivery_where":"…","delivery_term":"…","payment_type":"prepay|postpay|partial","payment_percent":"…","payment_term":"…","payment_rest":"…","extra":"…"} без пояснений.' +
+      'Если какого-то условия нет — оставь пустым значение.\n\nКраткое описание условий пользователя:\n' + desc;
+    aiCall([{ role: 'user', content: msg }], (err, text) => {
+      if (err) { aiResult(err.message, true); return; }
+      const json = aiExtract(text);
+      if (!json) { aiResult('AI вернул некорректный JSON: ' + String(text).slice(0, 200), true); return; }
+      if (json.delivery_included) {
+        state.delivery.included = json.delivery_included === 'yes' ? 'yes' : 'no';
+        state.delivery.cost = json.delivery_cost || '';
+        state.delivery.where = json.delivery_where || '';
+        state.delivery.term = json.delivery_term || '';
+      }
+      if (json.payment_type) {
+        state.payment.type = json.payment_type;
+        state.payment.percent = json.payment_percent || '';
+        state.payment.term = json.payment_term || '';
+        state.payment.rest = json.payment_rest || '';
+      }
+      if (json.extra) state.extra = json.extra;
+      syncFormFromState();
+      renderInvoices();
+      aiResult('Условия оформлены AI. Проверьте поля и нажмите «Сформировать КП».', false);
+    });
+  }
+
+  /* AI: проверка формулировок */
+  function aiCheck() {
+    const positions = aiCollectPositions();
+    if (!positions.length) { toast('Нет позиций для анализа'); return; }
+    const list = positions.map((p, i) => (i + 1) + '. ' + (p.name || '(пустое)')).join('\n');
+    const msg = 'Ты помощник по формированию коммерческого предложения (КП). Проверь формулировки позиций:' +
+      'они должны быть чёткими, без опечаток, с указанием размера/типа/производителя где уместно.' +
+      'Исправь неясные или сбитые формулировки. Возвращай ТОЛЬКО JSON: {"items":[{"i":номер,"name":"исправленное наименование"}]} без пояснений.' +
+      'Если наименование уже корректно — оставь без изменений.\n\nПозиции:\n' + list;
+    aiCall([{ role: 'user', content: msg }], (err, text) => {
+      if (err) { aiResult(err.message, true); return; }
+      const json = aiExtract(text);
+      if (!json || !Array.isArray(json.items)) { aiResult('AI вернул некорректный JSON: ' + String(text).slice(0, 200), true); return; }
+      let applied = 0;
+      positions.forEach((p, i) => {
+        const item = json.items.find((it) => Number(it.i) === i + 1);
+        if (item && item.name && item.name !== p.name) {
+          const [invIdx, rowIdx] = p.key.split(':').map(Number);
+          state.invoices[invIdx].rows[rowIdx].name = item.name;
+          applied++;
+        }
+      });
+      renderInvoices();
+      aiResult('Формулировки обновлены в ' + applied + ' позиций.', false);
+    });
+  }
+
+  function aiResult(msg, isError) {
+    const el = $('#ai-result');
+    el.hidden = false;
+    el.innerHTML = '<div class="check-line ' + (isError ? 'warn' : 'ok') + '">' + esc(msg) + '</div>';
+    toast(isError ? 'Ошибка AI' : 'AI: ' + msg);
+  }
+
+  function aiExtract(text) {
+    if (window.KPCore && typeof window.KPCore.extractJson === 'function') return window.KPCore.extractJson(text);
+    // fallback в простой парсер
+    try { return JSON.parse(String(text).trim()); } catch (e) { return null; }
+  }
+
+  /* AI: распознавание позиций из текста счёта (в PDF-overlay) */
+  async function aiParsePdfText() {
+    const text = ($('#pdf-text').value || '').trim();
+    if (!text) { toast('Сначала вставьте текст счёта'); return; }
+    $('#pdf-info').textContent = 'AI распознаёт позиции…';
+    const msg = 'Ты помощник по обработке счетов поставщиков. Из текста счёта выдели позиции (товары/работы/услуги).' +
+      'Для каждой позиции: наименование, количество, единицу измерения, цену, сумму.' +
+      'Игнорируй реквизиты (ИНН, банк, подписи, итоговые строки, номера). Возвращай ТОЛЬКО JSON: {"supplier":"название","items":[{"name":"…","qty":…,"unit":"…","price":…,"sum":…}]} без пояснений.' +
+      'Числа — как числа (с плавающей точкой). Если единицу не определить — оставь "".\n\nТекст счёта:\n' + text;
+    aiCall([{ role: 'user', content: msg }], (err, out) => {
+      if (err) {
+        $('#pdf-info').textContent = '';
+        aiResult(err.message, true);
+        return;
+      }
+      const json = aiExtract(out);
+      if (!json || !Array.isArray(json.items)) { aiResult('AI вернул некорректный JSON: ' + String(out).slice(0, 200), true); return; }
+      // показываем результат в таблице pdf
+      renderPdfAiResult(json);
+    });
+  }
+
+  function renderPdfAiResult(json) {
+    const tbody = $('#pdf-table tbody');
+    tbody.innerHTML = json.items.map((it, i) =>
+      '<tr>' +
+      '<td><input type="checkbox" data-f="use" checked></td>' +
+      '<td>' + (i + 1) + '</td>' +
+      '<td><input type="text" data-f="name" value="' + esc(it.name || '') + '"></td>' +
+      '<td><input type="text" data-f="qty" value="' + esc(it.qty || '') + '"></td>' +
+      '<td><input type="text" data-f="unit" value="' + esc(it.unit || '') + '"></td>' +
+      '<td><input type="text" data-f="price" value="' + esc(it.price || '') + '"></td>' +
+      '<td data-f="sum">' + esc(it.sum || '') + '</td>' +
+      '</tr>'
+    ).join('');
+    if (json.supplier) { $('#pdf-supplier').value = json.supplier; }
+    $('#pdf-result').hidden = false;
+    $('#pdf-info').textContent = 'AI-распознавание: ' + json.items.length + ' позиций';
+    $('#pdf-warn').textContent = 'Проверьте строки: исправьте или снимите галочку, затем нажмите «Добавить выбранные».';
+    $('#pdf-skipped').innerHTML = '';
   }
   function resetSettings() {
     $('#rule-markup').value = String(DEFAULT_RULES.markup);
@@ -1472,7 +1685,12 @@
   $('#pdf-pick').addEventListener('click', pickPdfFile);
   $('#pdf-ocr').addEventListener('click', pickImageForOcr);
   $('#pdf-parse').addEventListener('click', runPdfParse);
+  $('#pdf-ai').addEventListener('click', aiParsePdfText);
   $('#pdf-add').addEventListener('click', addPdfRows);
+
+  $('#ai-categorize').addEventListener('click', aiCategorize);
+  $('#ai-conditions').addEventListener('click', aiConditions);
+  $('#ai-check').addEventListener('click', aiCheck);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });
 
   $('#paste-cancel').addEventListener('click', closePaste);

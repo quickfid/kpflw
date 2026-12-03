@@ -545,6 +545,28 @@ function parseInvoiceText(text) {
   }
   return { supplier: supplier, rows: rows, skipped: skipped, skippedLines: skippedLines };
 }
+
+/* извлечь JSON из текстового ответа модели (обёртки, ```json, первый блок) */
+function extractJson(text) {
+  if (!text) return null;
+  const s = String(text).trim();
+  try { return JSON.parse(s); } catch (e) { /* не чистый */ }
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) { try { return JSON.parse(fence[1].trim()); } catch (e) { /* не parse */ } }
+  const start = s.search(/[[{]/);
+  if (start >= 0) {
+    let depth = 0, inStr = false, esc = false, end = -1;
+    const open = s[start], close = open === '{' ? '}' : ']';
+    for (let i = start; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; }
+      else { if (ch === '"') inStr = true; else if (ch === open) depth++; else if (ch === close) { depth--; if (depth === 0) { end = i; break; } } }
+    }
+    if (end > start) { try { return JSON.parse(s.slice(start, end + 1)); } catch (e) { /* не parse */ } }
+  }
+  return null;
+}
+
   return {
     CATEGORIES,
     THRESHOLD_CENTS,
@@ -594,5 +616,6 @@ function parseInvoiceText(text) {
     parsePositionLine,
     invCleanSupplier,
     parseInvoiceText,
+    extractJson,
   };
 });

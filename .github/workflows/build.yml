@@ -36,6 +36,22 @@ jobs:
       - name: Сборка портативной версии
         run: npm run portable
 
+      - name: Загрузка PoW-WASM DeepSeek
+        # WASM-модуль proof-of-work качаем в assets, чтобы AI не зависел
+        # от сетевого скачивания при первом запросе
+        shell: pwsh
+        run: |
+          $dir = "assets/deepseek"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $url = "https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm"
+          $out = Join-Path $dir "sha3_wasm_bg.wasm"
+          try {
+            Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
+            Write-Host "WASM downloaded: $((Get-Item $out).Length) bytes"
+          } catch {
+            Write-Host "WARN: не удалось скачать WASM ($($_.Exception.Message)) — AI будет качать при первом запросе"
+          }
+
       - name: Переименование портативного файла
         # electron-builder на Windows не сохраняет кириллицу в имени артефакта —
         # переименовываем в «КП-Помощник-<версия>-portable.exe»

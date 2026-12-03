@@ -136,6 +136,22 @@
     <div id="invoices"></div>
   </section>
 
+  <section class="card" id="sec-ai">
+    <h2><span class="step">5</span> AI-помощник <span class="tag opt">необязательно</span></h2>
+    <p class="hint" style="margin: -6px 0 12px">DeepSeek помогает быстрее формировать КП. Нужна авторизация в «Настройки → AI-помощник». Действия работают на текущих позициях и условиях.</p>
+    <div class="inline">
+      <button class="btn" id="ai-categorize" type="button" title="Подбрать категории для всех позиций">AI: категории для позиций</button>
+      <button class="btn" id="ai-conditions" type="button" title="AI оформит условия поставки и оплаты по краткому описанию">AI: условия по описанию</button>
+      <button class="btn" id="ai-check" type="button" title="AI проверит формулировки позиций и условия">AI: проверить формулировки</button>
+      <span class="hint" id="ai-busy"></span>
+    </div>
+    <div class="field" style="margin-top: 10px">
+      <label for="ai-cond-input">Краткое описание условий (для AI: условия поставки и оплаты)</label>
+      <textarea id="ai-cond-input" rows="2" placeholder="Например: оплата 50/50, доставка включена, срок 10 дней, самовывоз из СПб"></textarea>
+    </div>
+    <div id="ai-result" hidden style="margin-top: 10px"></div>
+  </section>
+
   <section class="card live" id="sec-live" hidden>
     <h2>Промежуточный итог <span class="tag opt">авто</span></h2>
     <div class="grid">
@@ -237,6 +253,21 @@
       <div class="field col-3"><label for="rule-threshold">Порог, ₽</label><input id="rule-threshold" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-vat">НДС, %</label><input id="rule-vat" type="text" inputmode="decimal"></div>
     </div>
+
+    <hr class="sep">
+    <h3>AI-помощник (DeepSeek, бесплатно)</h3>
+    <p class="hint">Бесплатная модель DeepSeek помогает распознавать позиции из счёта, подбирать категории и структурировать условия. Необходима авторизация: cookie + токен из браузера (см. инструкцию). Сессия живёт несколько дней — при ошибке перезалогиньтесь.</p>
+    <div class="grid">
+      <div class="field col-12"><label for="ai-cookie">Cookie (заголовок из DevTools → Application → Cookies → chat.deepseek.com)</label><textarea id="ai-cookie" rows="2" placeholder="ds_session_id=...; другой=..."></textarea></div>
+      <div class="field col-12"><label for="ai-token">Токен (userToken из localStorage)</label><input id="ai-token" type="password" placeholder="sk-... или значение userToken"></div>
+      <div class="field col-6"><label for="ai-model">Модель</label>
+        <select id="ai-model">
+          <option value="deepseek-reasoner">deepseek-reasoner (с рассуждением)</option>
+          <option value="deepseek-chat">deepseek-chat (быстрее)</option>
+        </select>
+      </div>
+      <div class="field col-6"><label>Статус</label><div class="static" id="ai-status">не настроено</div></div>
+    </div>
     <div class="modal-actions">
       <button class="btn" id="settings-reset" type="button">По умолчанию</button>
       <button class="btn" id="settings-cancel" type="button">Отмена</button>
@@ -279,6 +310,7 @@
       <span class="hint" id="pdf-info"></span>
       <button class="btn" id="pdf-pick" type="button">Открыть PDF-файл</button>
       <button class="btn" id="pdf-ocr" type="button" title="Загрузить фото или скан и прочитать текст нейросетью">Распознать фото</button>
+      <button class="btn" id="pdf-ai" type="button" title="AI (DeepSeek) распознаст позиции из текста счёта">AI: распознать позиции</button>
       <button class="btn" id="pdf-cancel" type="button">Отмена</button>
       <button class="btn primary" id="pdf-parse" type="button">Распознать</button>
     </div>

@@ -349,6 +349,34 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.strictEqual(draft.number, '1000');
   });
 
+  await t('AI-block: presence and auth-status', async () => {
+    const a = await boot();
+    assert.ok(a.$('#sec-ai'), 'no #sec-ai section');
+    assert.ok(a.$('#ai-categorize'), 'no #ai-categorize button');
+    assert.ok(a.$('#ai-conditions'), 'no #ai-conditions button');
+    assert.ok(a.$('#ai-check'), 'no #ai-check button');
+    a.click('#btn-settings');
+    assert.ok(a.$('#ai-cookie'), 'no #ai-cookie in settings');
+    assert.ok(a.$('#ai-token'), 'no #ai-token in settings');
+    assert.ok(a.$('#ai-model'), 'no #ai-model in settings');
+    assert.strictEqual(a.val('#ai-model'), 'deepseek-reasoner');
+    // без авторизации — статус «не настроено»
+    assert.ok(a.text('#ai-status').includes('не настроено'), 'status: ' + a.text('#ai-status'));
+  });
+
+  await t('AI-block: action without auth shows error', async () => {
+    const a = await boot();
+    // добавим позицию, чтобы AI-действие дошло до вызова модели
+    const nameInput = a.$$('.invoice')[0].querySelector('[data-f="name"]');
+    nameInput.value = 'Воздуховод круглый Ø315';
+    nameInput.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    a.click('#ai-categorize');
+    // aiCall без auth ошибается синхронно — результат показывается
+    await new Promise(r => setTimeout(r, 50));
+    assert.ok(!a.hidden('#ai-result'), 'ai-result hidden');
+    assert.ok(a.text('#ai-result').includes('Не настроена авторизация'), 'ai-result: ' + a.text('#ai-result'));
+  });
+
   await t('draft autosave + restore', async () => {
     const a = await boot();
     a.setVal('#buyer', 'ООО «Тест»');

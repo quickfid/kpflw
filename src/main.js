@@ -555,6 +555,73 @@ ipcMain.handle('ocr-image', async (e, filePath) => {
 });
 
 /* =====================================================================
+   AI-помощник на базе DeepSeek (бесплатный web-API).
+   Авторизация хранится в store: { cookieHeader, token }.
+   ===================================================================== */
+const DEEPSEEK_AUTH_KEY = 'kp-assistant.deepseek.v1';
+
+function deepseekAuth() {
+  try {
+    const raw = fs.readFileSync(storeFile, 'utf8');
+    const data = JSON.parse(raw);
+    return data[DEEPSEEK_AUTH_KEY] || null;
+  } catch (e) { return null; }
+}
+
+function deepseekWasmPath() {
+  // assets/deepseek/sha3_wasm_bg.wasm — в сборке; fallback — cwd
+  try {
+    return path.join(app.getAppPath(), 'assets', 'deepseek', 'sha3_wasm_bg.wasm');
+  } catch (e) {
+    return path.join(process.cwd(), 'assets', 'deepseek', 'sha3_wasm_bg.wasm');
+  }
+}
+
+function deepseekWasmCachePath() {
+  // пользовательская директория — там гарантирована запись (портативная сборка)
+  try {
+    return path.join(dataDir(), 'deepseek', 'sha3_wasm_bg.wasm');
+  } catch (e) {
+    return path.join(process.cwd(), 'kp-data', 'deepseek', 'sha3_wasm_bg.wasm');
+  }
+}
+
+ipcMain.handle('ai-get-auth', async () => {
+  const auth = deepseekAuth();
+  return { cookieHeader: auth ? auth.cookieHeader : '', token: auth ? auth.token : '' };
+});
+
+ipcMain.handle('ai-set-auth', async (e, cookieHeader, token) => {
+  const data = storeLoad();
+  data[DEEPSEEK_AUTH_KEY] = { cookieHeader: String(cookieHeader || ''), token: String(token || '') };
+  storeSave(data);
+  return { ok: true };
+});
+
+/* вызов модели. prompt — строка (или массив сообщений). Возвращает текст. */
+ipcMain.handle('ai-complete', async (e, messages, opts) => {
+  try {
+    const auth = deepseekAuth();
+    if (!auth || !auth.cookieHeader || !auth.token) {
+      return { ok: false, error: 'Не настроена авторизация DeepSeek (cookie + токен).' };
+    }
+    const { DeepSeekClient, messagesToPrompt } = require('./deepseek.js');
+    const prompt = messagesToPrompt(Array.isArray(messages) ? messages : [{ role: 'user', content: String(messages || '') }]);
+    const modelType = (opts && opts.model) || 'deepseek-reasoner';
+    const client = new DeepSeekClient({
+      cookieHeader: auth.cookieHeader,
+      token: auth.token,
+      wasmPath: deepseekWasmPath(),
+      cachePath: deepseekWasmCachePath(),
+    });
+    const text = await client.complete({ prompt, modelType, thinkingEnabled: false, searchEnabled: false });
+    return { ok: true, text };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
+
+/* =====================================================================
    Чтение XLSX (Excel): распаковка zip + разбор XML.
    Без сторонних зависимостей. Возвращает массив рядов, каждый ряд —
    массив значений клеток (строки/числа/пустое).
