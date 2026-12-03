@@ -30,6 +30,8 @@
       "src/main.js",
       "src/preload.js",
       "src/login-preload.js",
+      "src/deepseek.js",
+      "src/ocr.js",
       "src/renderer/index.html",
       "src/renderer/core.js",
       "src/renderer/doc-css.js",
