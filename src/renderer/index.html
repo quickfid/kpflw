@@ -10,6 +10,8 @@
 </head>
 <body>
 
+<div class="photo-mark no-print" aria-hidden="true"><img src="../../assets/photo.jpg" alt=""></div>
+
 <header class="topbar no-print">
   <div class="topbar-inner">
     <div class="brand">
@@ -226,6 +228,7 @@
     </div>
     <p class="hint">Каждое сформированное КП попадает сюда автоматически. «Строка» копирует данные для вставки в Google Sheets, «Открыть» возвращает КП в форму.</p>
     <div class="modal-actions">
+      <button class="btn" id="registry-open-folder" type="button">Открыть папку реестра</button>
       <button class="btn" id="registry-close" type="button">Закрыть</button>
     </div>
   </div>
@@ -265,6 +268,21 @@
         <span class="hint" id="pdf-warn"></span>
         <button class="btn primary" id="pdf-add" type="button">Добавить выбранные</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay no-print" id="resp-overlay" hidden>
+  <div class="modal">
+    <h3>Ответственный</h3>
+    <p class="hint">Укажите фамилию ответственного. Она подставится в поле «Менеджер» в готовом КП вместо дефолтного значения.</p>
+    <div class="field" style="margin-top: 10px">
+      <label for="resp-input">Фамилия ответственного</label>
+      <input id="resp-input" type="text" placeholder="например, Иванов">
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="resp-skip" type="button">Пропустить</button>
+      <button class="btn primary" id="resp-ok" type="button">Сохранить</button>
     </div>
   </div>
 </div>
