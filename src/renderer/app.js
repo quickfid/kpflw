@@ -811,7 +811,7 @@
     return '<div class="invoice" data-inv="' + inv.id + '">' +
       '<div class="invoice-head">' +
         '<div class="field"><label>Счёт ' + (i + 1) + ' · поставщик</label>' +
-          '<input type="text" list="supplier-list" data-f="supplier" value="' + esc(inv.supplier) + '" placeholder="ООО «Поставщик»"></div>' +
+          '<input type="text" list="supplier-list" data-f="supplier" value="' + esc(inv.supplier) + '" placeholder="по желанию"></div>' +
         '<div class="field markup-field"><label>Наценка: <span data-role="markup-val"></span></label>' +
           '<input type="range" min="0" max="100" step="0.5" data-f="markup" value="' + (Number.isFinite(parseNum(inv.markup)) && parseNum(inv.markup) >= 0 ? parseNum(inv.markup) : rules.markup) + '"></div>' +
         '<span class="badge" data-role="badge"></span>' +
@@ -853,7 +853,7 @@
       const mp = parseNum(inv.markup);
       mpVal.textContent = (Number.isFinite(mp) && mp >= 0 ? rate(mp) : rate(rules.markup)) + '%';
     }
-    if (!inv.supplier.trim()) { badge.className = 'badge'; badge.textContent = 'укажите поставщика'; }
+    if (!inv.supplier.trim()) { badge.className = 'badge'; badge.textContent = 'поставщик не указан'; }
     else if (isPriority(inv.supplier)) { badge.className = 'badge prio'; badge.textContent = 'Приоритет — без наценки'; }
     else {
       const mp = parseNum(inv.markup);
@@ -1090,23 +1090,11 @@
     const errs = [];
     if (!/^\d+$/.test(state.number.trim())) errs.push({ id: 'number', msg: 'Номер КП' });
     if (!state.date) errs.push({ id: 'date', msg: 'Дата КП' });
-    if (!state.buyer.trim()) errs.push({ id: 'buyer', msg: 'Покупатель' });
+    // Покупатель, условия поставки/оплаты/доставки и название поставщика — опциональны.
 
     const d = state.delivery;
-    if (!d.included) errs.push({ id: 'sec-delivery', msg: 'Условия поставки: укажите, включена ли доставка' });
-    else if (d.included === 'yes') {
-      if (!d.cost.trim()) errs.push({ id: 'delivery-cost', msg: 'Стоимость доставки' });
-      if (!d.where.trim()) errs.push({ id: 'delivery-where', msg: 'Куда доставка' });
-      if (d.asLine && !(parseNum(d.cost) > 0)) errs.push({ id: 'delivery-cost', msg: 'Для отдельной строки доставки укажите стоимость числом' });
-    }
-    if (!d.term.trim()) errs.push({ id: 'delivery-term', msg: 'Срок поставки' });
-
-    const p = state.payment;
-    if (!p.type) errs.push({ id: 'payment-type', msg: 'Условия оплаты: выберите тип' });
-    else {
-      if ((p.type === 'prepay' || p.type === 'partial') && !p.percent.trim()) errs.push({ id: 'payment-percent', msg: 'Процент предоплаты' });
-      if (!p.term.trim()) errs.push({ id: 'payment-term', msg: 'Срок оплаты' });
-      if (p.type === 'partial' && !p.rest.trim()) errs.push({ id: 'payment-rest', msg: 'Условия по остатку' });
+    if (d.included === 'yes' && d.asLine && !(parseNum(d.cost) > 0)) {
+      errs.push({ id: 'delivery-cost', msg: 'Для отдельной строки доставки укажите стоимость числом' });
     }
 
     let filled = 0;
@@ -1115,7 +1103,6 @@
       if (!rows.length) return;                       // пустой счёт-заготовка не считается
       filled += rows.length;
       const n = 'Счёт ' + (i + 1);
-      if (!inv.supplier.trim()) errs.push({ inv: inv.id, row: null, f: 'supplier', msg: n + ': укажите поставщика' });
       rows.forEach(r => {
         const m = n + ', строка ' + (inv.rows.indexOf(r) + 1);
         if (!r.name.trim()) errs.push({ inv: inv.id, row: r.id, f: 'name', msg: m + ': наименование' });
@@ -1168,7 +1155,8 @@
       if (d.where.trim()) s += ', до объекта: ' + d.where.trim();
       return s;
     }
-    return 'не включена';
+    if (d.included === 'no') return 'не включена';
+    return '';
   }
   function paymentText(p) {
     const term = p.term.trim();
@@ -1197,6 +1185,9 @@
     const dateRu = isoToRu(state.date);
     const supParts = [s.name, s.inn ? 'ИНН ' + s.inn : '', s.kpp ? 'КПП ' + s.kpp : '', s.address, s.phone ? 'тел.: ' + s.phone : '']
       .map(x => (x || '').trim()).filter(Boolean);
+    const buyer = state.buyer.trim();
+
+    // строки таблицы позиций
     const rows = res.items.map(it =>
       '<tr>' +
         '<td class="c">' + it.no + '</td>' +
@@ -1207,6 +1198,7 @@
         '<td class="money">' + fmtCents(it.sumCents) + '</td>' +
       '</tr>').join('');
 
+    // блок банковских реквизитов — только если что-то заполнено
     const bankBlock = (s.bank || s.bik || s.ks || s.rs) ? (
       '<table class="bank">' +
         '<tr><td class="b-name" rowspan="2">Банк получателя<br><b>' + esc(s.bank) + '</b></td>' +
@@ -1217,25 +1209,36 @@
             '<td class="b-lbl">р/с</td><td class="b-val">' + esc(s.rs) + '</td></tr>' +
       '</table>') : '';
 
+    // блок сторон — только если есть хотя бы что-то
+    const parties = (supParts.length || buyer)
+      ? '<div class="parties">' +
+        (supParts.length ? '<p><b>Поставщик:</b> ' + esc(supParts.join(', ')) + '</p>' : '') +
+        (buyer ? '<p><b>Покупатель:</b> ' + esc(buyer).replace(/\n/g, '<br>') + '</p>' : '') +
+        '</div>'
+      : '';
+
+    // условия — только заполненные пункты
+    const condParts = [];
+    const delText = deliveryText(state.delivery);
+    if (delText) condParts.push('<p><b>Доставка:</b> ' + esc(delText) + '</p>');
+    if (state.delivery.term.trim()) condParts.push('<p><b>Срок поставки:</b> ' + esc(state.delivery.term.trim()) + '</p>');
+    const payText = paymentText(state.payment);
+    if (payText) condParts.push('<p><b>Оплата:</b> ' + esc(payText) + '</p>');
+    const condBlock = condParts.length
+      ? '<div class="cond"><h2>Условия поставки и оплаты</h2>' + condParts.join('') + '</div>'
+      : '';
+
     const sign = (role, name) => '<td><div class="sign"><span>' + role + '</span> <span class="line"></span> <span>' + esc(name) + '</span></div></td>';
 
     return '<h1 class="doc-title">Коммерческое предложение № ' + esc(state.number.trim()) + ' от ' + esc(dateRu) + '</h1>' +
       bankBlock +
-      '<div class="parties">' +
-        '<p><b>Поставщик:</b> ' + esc(supParts.join(', ')) + '</p>' +
-        '<p><b>Покупатель:</b> ' + esc(state.buyer.trim()).replace(/\n/g, '<br>') + '</p>' +
-      '</div>' +
+      parties +
       '<table class="items">' +
         '<colgroup><col style="width:6%"><col style="width:42%"><col style="width:9%"><col style="width:8%"><col style="width:17.5%"><col style="width:17.5%"></colgroup>' +
         '<thead><tr><th>№</th><th>Наименование</th><th>Кол-во</th><th>Ед.</th><th>Цена с НДС</th><th>Сумма с НДС</th></tr></thead>' +
         '<tbody>' + rows + '</tbody>' +
       '</table>' +
-      '<div class="cond">' +
-        '<h2>Условия поставки и оплаты</h2>' +
-        '<p><b>Доставка:</b> ' + esc(deliveryText(state.delivery)) + '</p>' +
-        '<p><b>Срок поставки:</b> ' + esc(state.delivery.term.trim()) + '</p>' +
-        '<p><b>Оплата:</b> ' + esc(paymentText(state.payment)) + '</p>' +
-      '</div>' +
+      condBlock +
       '<div class="totals">' +
         '<div class="t-row grand"><span>Итого с НДС:</span><span data-total>' + fmtCents(res.totalCents) + '</span></div>' +
         '<div class="t-row"><span>В том числе НДС (' + rate(res.rules.vat) + '%):</span><span data-vat>' + fmtCents(res.vatCents) + '</span></div>' +
