@@ -121,7 +121,6 @@
   let state = loadDraft() || defaultState();
   let generated = null;   // результат последнего расчёта
   let stale = false;
-  let pasteTarget = null;
   let pdfTarget = null;
   let saveTimer = null;
   let toastTimer = null;
@@ -948,10 +947,11 @@
         '<div class="field markup-field"><label>Наценка: <span data-role="markup-val"></span></label>' +
           '<input type="range" min="0" max="100" step="0.5" data-f="markup" value="' + (Number.isFinite(parseNum(inv.markup)) && parseNum(inv.markup) >= 0 ? parseNum(inv.markup) : rules.markup) + '"></div>' +
         '<span class="badge" data-role="badge"></span>' +
-        '<button class="btn" type="button" data-act="inv-priority" title="Подставить ООО «Компания «Приоритет»">Приоритет</button>' +
+        (i === 0
+          ? '<label class="priority-mark" title="Отметить как поставщик приоритета (без наценки)"><input type="checkbox" data-act="inv-priority"' + (inv.priority ? ' checked' : '') + '> Приоритет</label>'
+          : '') +
+        '<button class="btn" type="button" data-act="inv-pdf" title="Загрузить PDF-счёт и разобрать позиции">Загрузить PDF</button>' +
         '<button class="btn" type="button" data-act="inv-excel" title="Загрузить позиции из файла .xlsx/.csv">Загрузить Excel</button>' +
-        '<button class="btn" type="button" data-act="inv-paste">Вставить из Excel</button>' +
-        '<button class="btn" type="button" data-act="inv-pdf" title="Вставить текст PDF-счёта и разобрать позиции">Разобрать счёт</button>' +
         '<button class="btn danger" type="button" data-act="inv-del">Удалить счёт</button>' +
       '</div>' +
       '<div class="rows-wrap"><table class="rows"><thead><tr>' +
@@ -1074,12 +1074,13 @@
     if (act === 'inv-add') addInvoice();
     else if (act === 'inv-del' && inv) removeInvoice(inv.id);
     else if (act === 'inv-priority' && inv) {
-      inv.supplier = DEFAULT_SUPPLIER.name;
+      inv.priority = e.target.type === 'checkbox' ? e.target.checked : !inv.priority;
+      if (inv.priority) inv.supplier = DEFAULT_SUPPLIER.name;
+      else if (isPriority(inv.supplier)) inv.supplier = '';
       renderInvoices(); touch();
       const rows = inv.rows;
       if (rows.length) focusField(inv.id, rows[0].id, 'name');
     }
-    else if (act === 'inv-paste' && inv) openPaste(inv.id);
     else if (act === 'inv-excel' && inv) pickExcelFile(inv.id);
     else if (act === 'inv-pdf' && inv) openPdf(inv.id);
     else if (act === 'row-add' && inv) addRow(inv.id);
@@ -1193,29 +1194,6 @@
       out.push({ name, qty: String(parseNum(qty)), unit, price: String(parseNum(price)), category: '' });
     }
     return { rows: out, skipped };
-  }
-
-  function openPaste(invId) {
-    pasteTarget = invId;
-    $('#paste-text').value = '';
-    $('#paste-info').textContent = '';
-    $('#paste-overlay').hidden = false;
-    setTimeout(() => $('#paste-text').focus(), 30);
-  }
-  function closePaste() { $('#paste-overlay').hidden = true; pasteTarget = null; }
-  function applyPaste() {
-    const parsed = parsePasted($('#paste-text').value);
-    if (!parsed.rows.length) { $('#paste-info').textContent = 'Не удалось распознать ни одной строки'; return; }
-    const inv = findInvoice(pasteTarget);
-    if (!inv) { closePaste(); return; }
-    const all = parsed.rows.map(r => Object.assign(newRow(), r));
-    // убираем единственную пустую строку-заготовку
-    if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    const { rows: merged, mergedCount } = mergeRows(inv.rows, all);
-    inv.rows = merged;
-    closePaste();
-    renderInvoices(); touch();
-    toast('Добавлено позиций: ' + all.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   /* ---------- Проверка заполнения ---------- */
@@ -1731,19 +1709,9 @@
   $('#ai-login').addEventListener('click', aiLogin);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });
 
-  $('#paste-cancel').addEventListener('click', closePaste);
-  $('#paste-ok').addEventListener('click', applyPaste);
-  $('#paste-text').addEventListener('input', () => {
-    const p = parsePasted($('#paste-text').value);
-    $('#paste-info').textContent = p.rows.length
-      ? 'Распознано строк: ' + p.rows.length + (p.skipped ? ', пропущено: ' + p.skipped : '')
-      : '';
-  });
-  $('#paste-overlay').addEventListener('click', e => { if (e.target === $('#paste-overlay')) closePaste(); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (!$('#paste-overlay').hidden) closePaste();
-    else if (!$('#settings-overlay').hidden) closeSettings();
+    if (!$('#settings-overlay').hidden) closeSettings();
     else if (!$('#registry-overlay').hidden) closeRegistry();
     else if (!$('#pdf-overlay').hidden) closePdf();
   });

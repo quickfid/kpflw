@@ -484,9 +484,6 @@ const parseCsvLine = line => {
     a.click('.invoice [data-act="inv-pdf"]');
     assert.ok(!a.hidden('#pdf-overlay'));
     esc(); assert.ok(a.hidden('#pdf-overlay'));
-    a.click('.invoice [data-act="inv-paste"]');
-    assert.ok(!a.hidden('#paste-overlay'));
-    esc(); assert.ok(a.hidden('#paste-overlay'));
     assert.deepStrictEqual(a.errors, []);
   });
 

@@ -131,7 +131,7 @@
 
   <section class="card" id="sec-invoices">
     <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), загрузить из файла Excel (кнопка «Загрузить Excel»), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), загрузить из файла Excel (кнопка «Загрузить Excel») или разобрать из PDF-счёта (кнопка «Загрузить PDF»). На первом счёте можно поставить отметку «Приоритет» — позиции этого поставщика не получат наценку.</p>
     <datalist id="supplier-list"></datalist>
     <div id="invoices"></div>
   </section>
@@ -230,18 +230,6 @@
   <div class="page" id="doc"></div>
 </div>
 
-<div class="overlay no-print" id="paste-overlay" hidden>
-  <div class="modal">
-    <h3>Вставка позиций из Excel</h3>
-    <p class="hint">Скопируйте в Excel столбцы «Наименование», «Кол-во», «Ед. изм.», «Цена» и вставьте сюда (Ctrl+V). Столбцы распознаются и по заголовкам, и по порядку; столбец «Ед. изм.» можно пропустить.</p>
-    <textarea id="paste-text" placeholder="Воздуховод круглый Ø315 L=1000&#9;12&#9;шт.&#9;980,00&#10;Отвод круглый Ø315 90°&#9;6&#9;шт.&#9;620,00"></textarea>
-    <div class="modal-actions">
-      <span class="hint" id="paste-info"></span>
-      <button class="btn" id="paste-cancel" type="button">Отмена</button>
-      <button class="btn primary" id="paste-ok" type="button">Добавить позиции</button>
-    </div>
-  </div>
-</div>
 
 <div class="overlay no-print" id="settings-overlay" hidden>
   <div class="modal">
