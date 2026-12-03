@@ -1407,9 +1407,9 @@
     const css = (typeof window.__DOC_CSS === 'string' && window.__DOC_CSS) || ($('#doc-css') ? $('#doc-css').textContent : '');
     const title = 'КП № ' + state.number + ' от ' + isoToRu(state.date);
     return '<!DOCTYPE html>\n<html lang="ru">\n<head>\n<meta charset="utf-8">\n<title>' + esc(title) + '</title>\n<style>\n' +
-      css + '\nbody { margin: 0; background: #eef1f5; font-family: Arial, Helvetica, sans-serif; }\n' +
+      css + '\nbody { margin: 0; background: #eaeff7; font-family: Arial, Helvetica, sans-serif; }\n' +
       '.toolbar { max-width: 210mm; margin: 0 auto; padding: 12px 0; }\n' +
-      '.toolbar button { font: bold 14px Arial, sans-serif; padding: 9px 18px; border: 0; border-radius: 8px; background: #1f4fd8; color: #fff; cursor: pointer; }\n' +
+      '.toolbar button { font: bold 14px Arial, sans-serif; padding: 9px 18px; border: 0; border-radius: 8px; background: #2257d4; color: #fff; cursor: pointer; }\n' +
       '@media print { .toolbar { display: none !important; } body { background: #fff; } }\n' +
       '</style>\n</head>\n<body>\n<div class="toolbar"><button onclick="window.print()">Печать / Сохранить в PDF</button></div>\n' +
       $('#doc').innerHTML + '\n</body>\n</html>';
