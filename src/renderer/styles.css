@@ -80,6 +80,9 @@
   }
   .live .static.money { color: var(--accent-dark); }
   .live h2 { margin-bottom: 12px; }
+  #ai-result { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; background: var(--soft-bg, #fafafa); }
+  #ai-result .check-line { margin: 0; }
+  .static.ok { color: var(--ok); font-size: 13px; font-weight: bold; }
   input[type=text], input[type=date], select, textarea {
     border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
     background: #fff; width: 100%; min-width: 0;
