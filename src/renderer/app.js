@@ -721,7 +721,13 @@
     }
     if (!text.trim()) { toast('В файле нет данных для загрузки'); return; }
     const parsed = parsePasted(text);
-    if (!parsed.rows.length) { toast('Не удалось распознать позиции в файле'); return; }
+    if (!parsed.rows.length) {
+      // диагностика: что в файле и какие столбцы видны
+      const lines = text.split('\n').filter(l => l.trim()).slice(0, 3);
+      const preview = lines.map(l => l.replace(/\t/g, ' | ').slice(0, 80)).join('\n');
+      toast('Не удалось распознать позиции в файле. Проверьте, что есть столбцы «Наименование / Кол-во / Ед. / Цена». Прелюдий файла: ' + preview);
+      return;
+    }
     const inv = findInvoice(invId);
     if (!inv) return;
     const all = parsed.rows.map(r => Object.assign(newRow(), r));
@@ -1128,7 +1134,14 @@
   /* ---------- Разбор вставки из Excel ---------- */
   function parsePasted(text) {
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim() !== '');
-    const split = line => line.indexOf('\t') >= 0 ? line.split('\t') : line.split(/\s{2,}|;/);
+    const split = line => {
+      if (line.indexOf('\t') >= 0) return line.split('\t');
+      if (line.indexOf(';') >= 0) return line.split(';');
+      if (line.indexOf(',') >= 0) return line.split(',');
+      if (line.indexOf('|') >= 0) return line.split('|');
+      if (line.indexOf('.') >= 0 && /[.,]\s/.test(line)) return line.split(/\s[.,]\s/);
+      return line.split(/\s{2,}|;/);
+    };
     let table = lines.map(split);
     const out = [];
     let skipped = 0;
