@@ -451,8 +451,66 @@ function invCleanSupplier(s) {
     .replace(/\s*,?\s*(?:ИНН|КПП|ОГРН|Адрес|р\/с|БИК|тел\.?|факс|e-?mail)(?=\s|$).*$/i, '')
     .replace(/[.,;:\-–]+$/, '').trim();
 }
+/* Объединить ячейки таблицы, выведенной по одной ячейке на строку (как в типичных
+   счетах из PDF: №, Код, наименование, кол-во, ед., цена, ставка НДС, сумма НДС,
+   сумма — каждая в своей строке). Возвращает новые строки: строки таблицы склеены
+   в одну с разделителем SEP_HARD, остальное без изменений. */
+function groupCellRows(lines) {
+  // начало таблицы: строка «№» или заголовок со «Сумма» + «Количество»/«Цена»
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^№$/.test(lines[i]) ||
+        (/сумм/i.test(lines[i]) && (/кол-?во/i.test(lines[i]) || /цен/i.test(lines[i])))) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return lines;
+  // область данных: от первой строки-номера до «Итого».
+  // Заголовок (между «№» и первым номером) оставляем как есть.
+  let dataStart = start + 1;
+  while (dataStart < lines.length && !/^\d{1,4}$/.test(lines[dataStart])) dataStart++;
+  if (dataStart >= lines.length) return lines;   // нет данных — только заголовок
+  // граница таблицы: «Итого»/«Всего» — ищем уже после данных, чтобы не
+  // перехватить заголовочную строку «НДС»
+  let end = lines.length;
+  for (let i = dataStart; i < lines.length; i++) {
+    if (/^(итого|всего|в том числе)/i.test(lines[i])) { end = i; break; }
+  }
+  const out = lines.slice(0, dataStart);
+  const region = lines.slice(dataStart, end);
+  const moneyRe = new RegExp(INV_NUM, 'g');
+  const unitRe2 = new RegExp('\\b(' + INV_UNIT + ')\\b', 'i');
+  const isPureInt = l => /^\d{1,4}$/.test(l);
+  const complete = b => {
+    const joined = b.join(' ');
+    const hasUnit = unitRe2.test(joined);
+    const moneyCount = (joined.match(moneyRe) || []).length;
+    return moneyCount >= 2 || (hasUnit && moneyCount >= 1);
+  };
+  let buf = [];
+  for (let i = 0; i < region.length; i++) {
+    const line = region[i];
+    // отбрось стоящие отдельно проценты («22%» — колонка «Ставка НДС»)
+    if (/^\d{1,3}%$/.test(line)) continue;
+    const next = region[i + 1] || '';
+    // чистое целое — кандидат на номер строки. Но если следующая строка —
+    // единица измерения, это кол-во в текущей строке, а не новый номер.
+    const isRowNum = isPureInt(line) && !INV_UNIT_ONLY.test(next);
+    if (isRowNum && (buf.length === 0 || complete(buf))) {
+      if (buf.length) out.push(buf.join(SEP_HARD));
+      buf = [line];
+    } else {
+      buf.push(line);
+    }
+  }
+  if (buf.length) out.push(buf.join(SEP_HARD));
+  out.push.apply(out, lines.slice(end));
+  return out;
+}
+
 function parseInvoiceText(text) {
-  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(invNormalize).filter(Boolean);
+  const lines = groupCellRows(String(text || '').replace(/\r\n?/g, '\n').split('\n').map(invNormalize).filter(Boolean));
   const tailOnly = new RegExp('^' + INV_NUM + '(?:\\s+' + INV_UNIT + ')?\\s+' + INV_NUM + '(?:\\s+' + INV_NUM + ')*$', 'i');
   const rows = [];
   let skipped = 0;
