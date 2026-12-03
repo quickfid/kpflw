@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('kp', {
   ocrImage: (filePath) => ipcRenderer.invoke('ocr-image', filePath),
   aiGetAuth: () => ipcRenderer.invoke('ai-get-auth'),
   aiSetAuth: (cookieHeader, token) => ipcRenderer.invoke('ai-set-auth', cookieHeader, token),
+  aiLogin: () => ipcRenderer.invoke('ai-login'),
   aiComplete: (messages, opts) => ipcRenderer.invoke('ai-complete', messages, opts),
   printToPdf: (html, suggestedName) => ipcRenderer.invoke('print-to-pdf', html, suggestedName),
   copy: (text, done) => ipcRenderer.invoke('copy-text', text).then((ok) => { if (done) done(); }, () => { if (done) done(); }),

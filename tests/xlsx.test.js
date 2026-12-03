@@ -1,0 +1,144 @@
+/* Тесты парсера .xlsx (readXlsx/parseSheet/parseSharedStrings/readZip)
+   из src/main.js — чистые функции, без Electron.
+   Используем сгенерированные в памяти xlsx-файлы (как пишет Excel). */
+const assert = require('assert');
+const zlib = require('zlib');
+const fs = require('fs');
+const path = require('path');
+
+// Вырезаем нужные функции из main.js и запускаем их как модуль
+const src = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+const start = src.indexOf('function readZip');
+const end = src.lastIndexOf('ipcMain.handle');
+const code = src.slice(start, end);
+const { readXlsx, parseSheet, parseSharedStrings } = new Function('zlib', 'fs', 'path', code + '\nreturn { readXlsx, parseSheet, parseSharedStrings };')(zlib, fs, path);
+
+/* ---- генератор zip/xlsx (то же, что Excel записывает) ---- */
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  const table = [];
+  for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[n] = c; }
+  for (let i = 0; i < buf.length; i++) crc = table[(crc ^ buf[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function makeZip(files) {
+  const parts = []; const central = []; let offset = 0;
+  for (const [name, content] of files) {
+    const comp = zlib.deflateRawSync(content);
+    const nameBuf = Buffer.from(name, 'utf8');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(0, 10); local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(crc32(content), 14);
+    local.writeUInt32LE(comp.length, 18); local.writeUInt32LE(content.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26); local.writeUInt16LE(0, 28);
+    parts.push(local, nameBuf, comp);
+    const cen = Buffer.alloc(46);
+    cen.writeUInt32LE(0x02014b50, 0);
+    cen.writeUInt16LE(20, 4); cen.writeUInt16LE(20, 6);
+    cen.writeUInt16LE(0x0800, 8); cen.writeUInt16LE(8, 10);
+    cen.writeUInt16LE(0, 12); cen.writeUInt16LE(0, 14);
+    cen.writeUInt32LE(crc32(content), 16);
+    cen.writeUInt32LE(comp.length, 20); cen.writeUInt32LE(content.length, 24);
+    cen.writeUInt16LE(nameBuf.length, 28); cen.writeUInt16LE(0, 30); cen.writeUInt16LE(0, 32);
+    cen.writeUInt16LE(0, 34); cen.writeUInt16LE(0, 36);
+    cen.writeUInt32LE(offset, 42);
+    central.push(cen, nameBuf);
+    offset += local.length + nameBuf.length + comp.length;
+  }
+  const cdSize = central.reduce((s, b) => s + b.length, 0);
+  const endBuf = Buffer.alloc(22);
+  endBuf.writeUInt32LE(0x06054b50, 0);
+  endBuf.writeUInt16LE(files.length, 8); endBuf.writeUInt16LE(files.length, 10);
+  endBuf.writeUInt32LE(cdSize, 12); endBuf.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, ...central, endBuf]);
+}
+function makeXlsx(sheetXml, sharedStrings) {
+  const ssXml = sharedStrings && sharedStrings.length
+    ? '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="' + sharedStrings.length + '" uniqueCount="' + sharedStrings.length + '">' +
+      sharedStrings.map(s => '<si><t>' + s + '</t></si>').join('') + '</sst>'
+    : '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>';
+  return makeZip([
+    ['[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'],
+    ['xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Лист1" sheetId="1" r:id="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></sheets></workbook>'],
+    ['xl/sharedStrings.xml', ssXml],
+    ['xl/worksheets/sheet1.xml', sheetXml],
+  ]);
+}
+
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log('ok', n, '-', name); };
+
+t('xlsx: читает строки с shared strings и числами', () => {
+  fs.writeFileSync('/tmp/test-a.xlsx', makeXlsx(
+    '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row>' +
+    '<row r="2"><c r="A2" t="s"><v>3</v></c><c r="B2"><v>12</v></c><c r="C2"><v>980</v></c></row>' +
+    '</sheetData></worksheet>',
+    ['Наименование', 'Кол-во', 'Цена', 'Воздуховод круглый Ø315 L=1000', 'шт.']
+  ));
+  const rows = readXlsx('/tmp/test-a.xlsx');
+  assert.strictEqual(rows.length, 2);
+  assert.deepStrictEqual(rows[0], ['Наименование', 'Кол-во', 'Цена']);
+  assert.deepStrictEqual(rows[1], ['Воздуховод круглый Ø315 L=1000', '12', '980']);
+});
+
+t('xlsx: самозакрывающиеся пустые ячейки не сдвигают столбцы', () => {
+  // реальный Excel записывает пустые ячейки как <c r="B1"/> — они не должны
+  // «съедать» следующую ячейку
+  const sheetXml = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"/><c r="C1" t="s"><v>1</v></c><c r="D1"><v>980</v></c></row>' +
+    '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"/><c r="C2" t="s"><v>1</v></c><c r="D2"><v>1450</v></c></row>' +
+    '</sheetData></worksheet>';
+  fs.writeFileSync('/tmp/test-b.xlsx', makeXlsx(sheetXml, ['Воздуховод круглый Ø315', 'шт.', 'Отвод круглый Ø315 90°']));
+  const rows = readXlsx('/tmp/test-b.xlsx');
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0][0], 'Воздуховод круглый Ø315');
+  assert.strictEqual(rows[0][1], '', 'пустая ячейка B1 не должна сдвигать');
+  assert.strictEqual(rows[0][2], 'шт.', 'C1 на месте');
+  assert.strictEqual(rows[0][3], '980', 'D1 на месте');
+  assert.strictEqual(rows[1][0], 'Отвод круглый Ø315 90°');
+  assert.strictEqual(rows[1][2], 'шт.');
+  assert.strictEqual(rows[1][3], '1450');
+});
+
+t('xlsx: формулы — берётся результат <v>', () => {
+  const sheetXml = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>12</v></c><c r="C1"><f>B1*10</f><v>120</v></c></row>' +
+    '</sheetData></worksheet>';
+  fs.writeFileSync('/tmp/test-c.xlsx', makeXlsx(sheetXml, ['Воздуховод круглый Ø315']));
+  const rows = readXlsx('/tmp/test-c.xlsx');
+  assert.strictEqual(rows[0][2], '120');
+});
+
+t('xlsx: inline strings', () => {
+  const sheetXml = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="inlineStr"><is><t>Воздуховод круглый Ø315</t></is></c></row>' +
+    '</sheetData></worksheet>';
+  fs.writeFileSync('/tmp/test-d.xlsx', makeXlsx(sheetXml, []));
+  const rows = readXlsx('/tmp/test-d.xlsx');
+  assert.strictEqual(rows[0][0], 'Воздуховод круглый Ø315');
+});
+
+t('xlsx: несколько листов — читается первый', () => {
+  const sheet1 = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>';
+  const sheet2 = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>';
+  const buf = makeZip([
+    ['[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'],
+    ['xl/workbook.xml', '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="Лист1" sheetId="1" r:id="rId1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></sheets></workbook>'],
+    ['xl/sharedStrings.xml', '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Воздуховод</t></si></sst>'],
+    ['xl/worksheets/sheet1.xml', sheet1],
+    ['xl/worksheets/sheet2.xml', sheet2],
+  ]);
+  fs.writeFileSync('/tmp/test-e.xlsx', buf);
+  const rows = readXlsx('/tmp/test-e.xlsx');
+  assert.strictEqual(rows[0][0], 'Воздуховод');
+});
+
+t('xlsx: rich text shared string — собирается текст', () => {
+  const rows = parseSharedStrings('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Воздуховод </t><t>круглый Ø315</t></si></sst>');
+  assert.strictEqual(rows[0], 'Воздуховод круглый Ø315');
+});
+
+console.log('\nALL XLSX PARSER TESTS PASSED (' + n + ')');
