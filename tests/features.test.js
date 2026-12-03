@@ -625,5 +625,27 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('parsePasted: платёжное поручение — заголовок не на первой строке, строка ИТОГ', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    // сверху реквизиты банка, затем заголовок таблицы, затем позиции, затем ИТОГ
+    const rows = [
+      ['ФИЛИАЛ ПАО "БАНК УРАЛСИБ" В Г.САНКТ-ПЕТЕРБУРГ', 'г. Санкт-Петербург', '', '', '', '', '', '', ''],
+      ['БИК', '044030706', 'Сч. №', '30101810800000000706', '', '', '', '', ''],
+      ['№', 'Код', 'Товары (работы, услуги)', 'Количество', 'Ед.', 'Цена', 'Ставка НДС', 'Сумма НДС', 'Сумма'],
+      ['1', '00-00019154', 'Рулонная изоляция Rockwool Wired mat 105 ALU1', '6', 'упак', '3 825,80', '22%', '5 050,06', '22 954,81'],
+      ['2', '00-00019155', 'Отвод круглый Ø315 90°', '2', 'шт', '620,00', '22%', '272,80', '1 512,80'],
+      ['', '', 'ИТОГ', '', '', '', '', '', '24 467,61'],
+    ];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/pay.xlsx', kind: 'xlsx', rows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    const names = a.$$('#invoices input[data-f="name"]').map(el => el.value);
+    assert.ok(names.some(v => v.includes('Рулонная изоляция')), 'позиция 1 распознана');
+    assert.ok(names.some(v => v.includes('Отвод круглый')), 'позиция 2 распознана');
+    assert.ok(!names.some(v => /^ИТОГ/.test(v.trim())), 'строка ИТОГ не добавлена');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   console.log('\nALL FEATURE TESTS PASSED (' + n + ')');
 })().catch(e => { console.error(e); process.exit(1); });

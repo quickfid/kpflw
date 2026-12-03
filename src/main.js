@@ -646,6 +646,17 @@ ipcMain.handle('ai-login', async () => {
     });
     loginWindow = win;
     win.setMenuBarVisibility(false);
+    // CloudFront/WAF на chat.deepseek.com блокирует Electron-User-Agent —
+    // подменяем на стандартный Chrome, чтобы страница вход loaded
+    win.webContents.setUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    );
+    let loadFailed = null;
+    win.webContents.on('did-fail-load', (e, code, desc, url) => {
+      if (url === 'https://chat.deepseek.com/' || url.startsWith('https://chat.deepseek.com')) {
+        loadFailed = 'Не удалось загрузить chat.deepseek.com (' + (desc || code) + '). Проверьте интернет или блокировку CloudFront.';
+      }
+    });
     // внешние ссылки ( если DeepSeek открывает их ) — в систему, а не в приложение
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -675,7 +686,10 @@ ipcMain.handle('ai-login', async () => {
 
     return await Promise.race([
       finish,
-      new Promise((resolve) => win.once('closed', () => resolve({ ok: false, error: 'Окно входа закрыто без авторизации' }))),
+      new Promise((resolve) => win.once('closed', () => resolve({
+        ok: false,
+        error: loadFailed || 'Окно входа закрыто без авторизации',
+      }))),
     ]);
   } catch (err) {
     loginWindow = null;
