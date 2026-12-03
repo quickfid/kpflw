@@ -131,9 +131,19 @@
 
   <section class="card" id="sec-invoices">
     <h2><span class="step">4</span> Счета поставщиков <span class="tag req">обязательно</span></h2>
-    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
+    <p class="hint" style="margin: -6px 0 12px">Добавьте счёт от каждого поставщика. Позиции можно вводить построчно (Enter — следующее поле, Enter в поле «Цена» последней строки — новая строка), загрузить из файла Excel (кнопка «Загрузить Excel»), вставить из Excel (кнопкой или Ctrl+V в поле «Наименование») или разобрать из текста PDF-счёта кнопкой «Разобрать счёт».</p>
     <datalist id="supplier-list"></datalist>
     <div id="invoices"></div>
+  </section>
+
+  <section class="card live" id="sec-live" hidden>
+    <h2>Промежуточный итог <span class="tag opt">авто</span></h2>
+    <div class="grid">
+      <div class="field col-4"><label>Позиций</label><div class="static" id="live-count">—</div></div>
+      <div class="field col-4"><label>Итого с НДС</label><div class="static money" id="live-total">—</div></div>
+      <div class="field col-4"><label>НДС 22%</label><div class="static money" id="live-vat">—</div></div>
+    </div>
+    <p class="hint" id="live-note"></p>
   </section>
 
   <section class="card" id="sec-extra">
@@ -262,12 +272,13 @@
 
 <div class="overlay no-print" id="pdf-overlay" hidden>
   <div class="modal wide">
-    <h3>Разбор счёта из PDF (без ИИ)</h3>
-    <p class="hint">Откройте PDF-счёт, выделите весь текст (Ctrl+A), скопируйте (Ctrl+C) и вставьте сюда. Программа найдёт строки вида «наименование — количество — ед. — цена — сумма». Скан или фото разобрать нельзя — нужен текстовый PDF.</p>
+    <h3>Разбор счёта (PDF, фото, скан)</h3>
+    <p class="hint">Вставьте текст счёта (Ctrl+V) или открыте PDF-файл. Программа найдёт строки вида «наименование — количество — ед. — цена — сумма». Если у вас фото или скан — нажмите «Распознать фото»: нейросеть (Tesseract.js, работает локально) прочитает текст, затем он попадёт в это же поле.</p>
     <textarea id="pdf-text" placeholder="Поставщик: ООО «ВентКомплект» ИНН 7810000000&#10;1 Воздуховод круглый Ø315 L=1000 12 шт. 980,00 11 760,00&#10;2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00"></textarea>
     <div class="modal-actions" style="margin-top: 8px">
       <span class="hint" id="pdf-info"></span>
       <button class="btn" id="pdf-pick" type="button">Открыть PDF-файл</button>
+      <button class="btn" id="pdf-ocr" type="button" title="Загрузить фото или скан и прочитать текст нейросетью">Распознать фото</button>
       <button class="btn" id="pdf-cancel" type="button">Отмена</button>
       <button class="btn primary" id="pdf-parse" type="button">Распознать</button>
     </div>
@@ -287,6 +298,7 @@
           <tbody></tbody>
         </table>
       </div>
+      <div id="pdf-skipped"></div>
       <div class="modal-actions">
         <span class="hint" id="pdf-warn"></span>
         <button class="btn primary" id="pdf-add" type="button">Добавить выбранные</button>

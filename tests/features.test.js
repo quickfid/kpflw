@@ -295,6 +295,39 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('ocr: photo is recognised, text lands in the field and parses into rows', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    assert.ok(!a.hidden('#pdf-overlay'));
+    // симуляция main-процесса: pickImage → файл, ocrImage → текст счёта
+    a.win.kp = {
+      pickImage: async () => ({ canceled: false, filePath: '/tmp/scan.jpg' }),
+      ocrImage: async () => ({ canceled: false, text: 'Поставщик: ООО «ВентКомплект» ИНН 7810000000\n1 Воздуховод круглый Ø315 12 шт. 980,00 11 760,00\n2 Отвод круглый Ø315 90° 6 шт. 620,00 3 720,00', confidence: 91 }),
+    };
+    a.click('#pdf-ocr');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.val('#pdf-text').includes('Воздуховод круглый'), 'OCR text lands in #pdf-text: ' + a.val('#pdf-text'));
+    assert.ok(a.text('#pdf-info').includes('Изображение'), 'info shows source file');
+    // разбор выполнен автоматически
+    assert.ok(!a.hidden('#pdf-result'), 'parse ran after OCR');
+    assert.strictEqual(a.$$('#pdf-table tbody tr').length, 2);
+    assert.strictEqual(a.val('#pdf-supplier'), 'ООО «ВентКомплект»');
+    a.click('#pdf-add');
+    assert.ok(a.hidden('#pdf-overlay'));
+    assert.ok(a.$$('#invoices input[data-f="name"]').some(el => el.value.includes('Воздуховод')), 'rows added to invoice');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('ocr: canceled image dialog changes nothing', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    a.win.kp = { pickImage: async () => ({ canceled: true }) };
+    a.click('#pdf-ocr');
+    await new Promise(r => setTimeout(r, 20));
+    assert.strictEqual(a.val('#pdf-text'), '', 'no text on cancel');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   await t('registry: generated KP is recorded, searchable, reopenable and deletable', async () => {
     const a = await boot();
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (0)');
@@ -454,6 +487,118 @@ const parseCsvLine = line => {
     a.click('.invoice [data-act="inv-paste"]');
     assert.ok(!a.hidden('#paste-overlay'));
     esc(); assert.ok(a.hidden('#paste-overlay'));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('live summary: shows count, total and VAT while editing (no generate needed)', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // пример добавляет счёт с позициями — живой блок должен появиться
+    assert.ok(!a.hidden('#sec-live'), 'sec-live visible after example');
+    assert.ok(/^\d+$/.test(a.text('#live-count')), a.text('#live-count'));
+    assert.ok(/₽|\d/.test(a.text('#live-total')), a.text('#live-total'));
+    assert.ok(/₽|\d/.test(a.text('#live-vat')), a.text('#live-vat'));
+    // удалить все строки → блок сворачивается (кнопка «Очистить счета»)
+    a.click('#btn-clear');
+    assert.ok(a.hidden('#sec-live'), 'sec-live hidden when no rows');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('excel: load positions from an .xlsx file into an invoice', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    // добавим пустой счёт, чтобы загрузить в него
+    const before = a.$$('#invoices [data-act="inv-excel"]');
+    assert.ok(before.length >= 1, 'inv-excel button present');
+    // симуляция main-процесса: pickFile('excel') → xlsx rows (массив строк)
+    const xlsxRows = [
+      ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
+      ['1', 'Воздуховод круглый Ø315 L=1000', '12', 'шт.', '980', '11760'],
+      ['2', 'Отвод круглый Ø315 90°', '6', 'шт.', '620', '3720'],
+    ];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/tmp/kp.xlsx', kind: 'xlsx', rows: xlsxRows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    // подождать асинхронного ввода
+    await new Promise(r => setTimeout(r, 30));
+    const names = a.$$('#invoices input[data-f="name"]').map(el => el.value);
+    assert.ok(names.some(x => x.includes('Воздуховод круглый')), 'loaded name 1: ' + JSON.stringify(names));
+    assert.ok(names.some(x => x.includes('Отвод круглый')), 'loaded name 2: ' + JSON.stringify(names));
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('excel: canceled file dialog adds nothing', async () => {
+    const a = await boot();
+    a.click('#btn-example');
+    const countBefore = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    a.win.kp = { pickFile: async () => ({ canceled: true }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 20));
+    const countAfter = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
+    assert.strictEqual(countAfter, countBefore, 'no rows added on cancel');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+
+  await t('merge: identical positions inside one invoice are summed (not skipped)', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    a.click('.invoice [data-act="inv-pdf"]');
+    // одна позиция: кол-во 5, цена 1000
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1);
+    // добавим такую же позицию (то же наименование и цена), но кол-во 3 — должно сложиться в 8
+    const name0 = a.$('input[data-f="name"]').value;
+    const xlsxRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена', 'Сумма'],
+      ['1', name0, '3', 'шт.', '1000,00', '3000,00']];
+    a.win.kp = { pickFile: async () => ({ canceled: false, filePath: '/t.xlsx', kind: 'xlsx', rows: xlsxRows }) };
+    a.click('.invoice [data-act="inv-excel"]');
+    await new Promise(r => setTimeout(r, 30));
+    // одна строка, но кол-во стало 5 + 3 = 8
+    assert.strictEqual(a.$$('#invoices input[data-f="name"]').filter(el => el.value).length, 1, 'one row after merge');
+    const qtyEl = a.$('input[data-f="qty"]');
+    assert.strictEqual(qtyEl.value, '8', 'qty summed: ' + qtyEl.value);
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('cross-invoice: same position+qty in another invoice warns and takes from one', async () => {
+    const a = await boot();
+    // заполним обязательные поля через «Пример», затем очистим счёта
+    a.click('#btn-example');
+    a.click('#btn-clear');
+    // два счёта с одинаковой позицией: наименование, кол-во 5, цена 1000
+    a.click('.invoice [data-act="inv-pdf"]');
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    // второй счёт
+    a.click('[data-act="inv-add"]');
+    const secondPdf = a.$$('.invoice')[1].querySelector('[data-act="inv-pdf"]');
+    secondPdf.click();
+    a.setVal('#pdf-text', ['Поставщик: ООО «ТеплоИзол» ИНН 7810000001', '1 Воздуховод круглый Ø315 5 шт. 1000,00 5 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    a.click('#pdf-add');
+    a.click('#btn-generate');
+    const chk = a.text('#checks');
+    assert.ok(chk.includes('Повторы позиций в разных счетах'), 'warning shown: ' + chk);
+    assert.ok(chk.includes('Воздуховод круглый Ø315'), 'warning names the position');
+    assert.deepStrictEqual(a.errors, []);
+  });
+
+  await t('sum check: qty×price mismatch vs invoice sum shows a warning in the row', async () => {
+    const a = await boot();
+    a.click('#btn-clear');
+    a.click('.invoice [data-act="inv-pdf"]');
+    // строка с расхождением: кол-во 10 × цена 1000 = 10 000, но в счёте сумма 9 000,00
+    a.setVal('#pdf-text', ['Поставщик: ООО «ВентКомплект» ИНН 7810000000', '1 Воздуховод круглый Ø315 10 шт. 1000,00 9 000,00'].join('\n'));
+    a.click('#pdf-parse');
+    // в PDF-таблице уже стоит ⚠
+    assert.ok(a.$$('#pdf-table .tag-warn').length >= 1, 'warning in PDF table');
+    a.click('#pdf-add');
+    assert.ok(a.hidden('#pdf-overlay'));
+    // ⚠ сохраняется в строке счёта после добавления (sum прокинута в row)
+    assert.ok(a.$$('#invoices .tag-warn').length >= 1, 'warning kept in invoice row');
     assert.deepStrictEqual(a.errors, []);
   });
 

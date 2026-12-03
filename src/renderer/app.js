@@ -79,7 +79,7 @@
   function nextNumber() { return String(lastNumber() + 1); }
 
   /* ---------- Состояние ---------- */
-  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '' }; }
+  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '', sum: '' }; }
   function newInvoice() { return { id: uid(), supplier: '', markup: '', rows: [newRow()] }; }
   function defaultState() {
     return {
@@ -438,6 +438,63 @@
       runPdfParse();
     }
   }
+  /* Распознать фото/скан счёта через Tesseract.js (локально, без интернета).
+     Результат ложится в поле #pdf-text, затем обычный разбор строк. */
+  async function pickImageForOcr() {
+    if (!window.kp || !window.kp.pickImage || !window.kp.ocrImage) {
+      toast('Распознавание фото доступно только в приложении');
+      return;
+    }
+    const picked = await window.kp.pickImage();
+    if (!picked || picked.canceled) return;
+    toast('Распознаю изображение…');
+    const res = await window.kp.ocrImage(picked.filePath);
+    if (res && res.error) { toast('Ошибка распознавания: ' + res.error); return; }
+    const text = (res && res.text) || '';
+    $('#pdf-text').value = text;
+    $('#pdf-info').textContent = 'Изображение: ' + picked.filePath +
+      (res && res.confidence != null ? ' · уверенность ' + Math.round(res.confidence) + '%' : '');
+    if (!text.trim()) {
+      $('#pdf-warn').textContent = 'Текст на изображении не распознан. Снимите фото чётко, при необходимости увеличьте разборчивость и попробуйте ещё раз.';
+    } else {
+      $('#pdf-warn').textContent = '';
+      runPdfParse();
+      // runPdfParse перезаписывает #pdf-info — добавляем источник к результату
+      const srcInfo = 'Изображение: ' + picked.filePath +
+        (res && res.confidence != null ? ' · уверенность ' + Math.round(res.confidence) + '%' : '');
+      $('#pdf-info').textContent = (($('#pdf-info').textContent || '') + ' · ' + srcInfo).trim();
+      toast('Текст распознан, проверяйте строки');
+    }
+  }
+
+  async function pickExcelFile(invId) {
+    if (!window.kp || !window.kp.pickFile) {
+      toast('Загрузка из файла доступна только в приложении');
+      return;
+    }
+    const res = await window.kp.pickFile('excel');
+    if (!res || res.canceled) return;
+    if (res.kind === 'error') { toast('Ошибка файла: ' + (res.error || 'не удалось прочитать')); return; }
+    let text;
+    if (res.kind === 'xlsx') {
+      // rows — массив массивов строк; превращаем в TSV для общего parsePasted
+      text = (res.rows || []).map(r => (r || []).map(c => c == null ? '' : String(c)).join('\t')).join('\n');
+    } else {
+      text = res.text || '';
+    }
+    if (!text.trim()) { toast('В файле нет данных для загрузки'); return; }
+    const parsed = parsePasted(text);
+    if (!parsed.rows.length) { toast('Не удалось распознать позиции в файле'); return; }
+    const inv = findInvoice(invId);
+    if (!inv) return;
+    const all = parsed.rows.map(r => Object.assign(newRow(), r));
+    if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, all);
+    inv.rows = merged;
+    renderInvoices(); touch();
+    toast('Загружено позиций: ' + all.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
+  }
+
   function runPdfParse() {
     const parsed = parseInvoiceText($('#pdf-text').value);
     const bad = parsed.rows.filter(r => !r.ok).length;
@@ -449,13 +506,18 @@
         '<td class="w-qty"><input type="text" data-f="qty" value="' + esc(fmtQty(r.qty)) + '"></td>' +
         '<td class="w-unit"><input type="text" data-f="unit" value="' + esc(r.unit) + '"></td>' +
         '<td class="w-price"><input type="text" data-f="price" value="' + esc(plainMoney(toCents(r.price))) + '"></td>' +
-        '<td class="w-sum">' + (r.sum == null ? '—' : fmtCents(toCents(r.sum))) +
+        '<td class="w-sum" data-f="sum">' + (r.sum == null ? '—' : fmtCents(toCents(r.sum))) +
           (r.ok ? '' : ' <span class="tag-warn" title="Кол-во × цена не совпадает с суммой в счёте">⚠</span>') + '</td>' +
       '</tr>').join('');
     $('#pdf-supplier').value = parsed.supplier || '';
     $('#pdf-info').textContent = 'Найдено позиций: ' + parsed.rows.length +
       (parsed.skipped ? ', не разобрано строк: ' + parsed.skipped : '') +
       (bad ? ', с несовпадением суммы: ' + bad : '');
+    // список строк, которые не распознались — чтобы пользователь мог увидеть и вручную добавить
+    const sk = parsed.skippedLines || [];
+    $('#pdf-skipped').innerHTML = sk.length
+      ? '<b>Не разобрано (' + sk.length + '):</b><ul class="skip-list">' + sk.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>'
+      : '';
     $('#pdf-warn').textContent = parsed.rows.length
       ? 'Проверьте строки: исправьте или снимите галочку, затем нажмите «Добавить выбранные».'
       : 'Строки вида «наименование — кол-во — цена» не найдены. Попробуйте вставить текст счёта целиком.';
@@ -466,7 +528,9 @@
     if (!inv) { closePdf(); return; }
     const rows = $$('#pdf-table tbody tr').filter(tr => $('input[data-f="use"]', tr).checked).map(tr => {
       const v = f => $('input[data-f="' + f + '"]', tr).value;
-      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), category: '' });
+      const sumCell = $('td[data-f="sum"]', tr);
+      const sum = sumCell ? (sumCell.textContent || '').replace(/[^\d.,]/g, '') : '';
+      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), category: '', sum: sum });
     }).filter(r => r.name && parseNum(r.qty) > 0 && parseNum(r.price) >= 0);
     if (!rows.length) { toast('Не выбрано ни одной корректной строки'); return; }
     const sup = $('#pdf-supplier').value.trim();
@@ -474,10 +538,11 @@
     const mp = parseNum($('#pdf-markup').value);
     if (Number.isFinite(mp) && mp >= 0) inv.markup = String(mp);
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    inv.rows.push(...rows);
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, rows);
+    inv.rows = merged;
     closePdf();
     renderInvoices(); touch();
-    toast('Добавлено позиций: ' + rows.length);
+    toast('Добавлено позиций: ' + rows.length + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   /* ---------- Уведомления ---------- */
@@ -498,7 +563,31 @@
   function touch() {
     if (generated) { stale = true; $('#stale').hidden = false; }
     $('#errors').hidden = true;
+    updateLive();
     autosave();
+  }
+
+  /* ---------- Живой промежуточный итог (без полной валидации) ---------- */
+  function updateLive() {
+    const el = $('#sec-live');
+    if (!el) return;
+    let total = 0;
+    let cnt = 0;
+    for (const inv of state.invoices) {
+      for (const r of inv.rows) {
+        if (isBlankRow(r)) continue;
+        cnt += 1;
+        total += lineSumCents(toCents(parseNum(r.price)), parseNum(r.qty));
+      }
+    }
+    if (!cnt) { el.hidden = true; return; }
+    el.hidden = false;
+    $('#live-count').textContent = String(cnt);
+    $('#live-total').textContent = fmtCents(total);
+    $('#live-vat').textContent = fmtCents(vatFromTotalCents(total, coreRules().vat));
+    const R = coreRules();
+    const base = total; // без учёта наценки — итоги по ценам счёта
+    $('#live-note').textContent = 'Сумма по ценам счёта. Наценка и порог применяются при формировании КП.';
   }
 
   /* ---------- Форма ---------- */
@@ -570,16 +659,40 @@
   /* ---------- Счета ---------- */
   function isBlankRow(r) { return !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
 
+  // Сложение одинаковых позиций внутри одного счёта: если по наименованию и цене
+  // уже есть строка, к её количеству прибавляем новое (и сумму, если обе есть).
+  function mergeRows(existing, incoming) {
+    const rows = existing.slice();
+    let merged = 0;
+    for (const r of incoming) {
+      const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price);
+      const found = rows.find(x => (x.name || '').trim().toLowerCase() + '|' + parseNum(x.price) === key);
+      if (found) {
+        found.qty = String(parseNum(found.qty) + parseNum(r.qty));
+        if (found.sum !== '' && r.sum !== '') found.sum = String(parseNum(found.sum) + parseNum(r.sum));
+        merged += 1;
+      } else {
+        rows.push(r);
+      }
+    }
+    return { rows, merged };
+  }
+
   function rowHtml(r, j) {
     const opts = ['<option value="">' + esc('Авто: ' + CATEGORIES[detectCategory(r.name)]) + '</option>']
       .concat(CATEGORIES.map((c, k) =>
         '<option value="' + k + '"' + (String(r.category) === String(k) ? ' selected' : '') + '>' + esc(c) + '</option>')).join('');
+    // ⚠ если из счёта есть сумма, а кол-во × цена не совпадает
+    const q = parseNum(r.qty), p = parseNum(r.price), s = parseNum(r.sum);
+    const sumBad = (r.sum != null && r.sum !== '' && Number.isFinite(q) && Number.isFinite(p) && Number.isFinite(s)
+      && Math.abs(q * p - s) > 0.02);
     return '<tr data-row="' + r.id + '">' +
       '<td class="no">' + (j + 1) + '</td>' +
       '<td><input type="text" data-f="name" value="' + esc(r.name) + '" placeholder="Наименование"></td>' +
       '<td class="w-qty"><input type="text" inputmode="decimal" data-f="qty" value="' + esc(r.qty) + '" placeholder="1"></td>' +
       '<td class="w-unit"><input type="text" data-f="unit" value="' + esc(r.unit) + '" placeholder="шт."></td>' +
-      '<td class="w-price"><input type="text" inputmode="decimal" data-f="price" value="' + esc(r.price) + '" placeholder="0,00"></td>' +
+      '<td class="w-price"><input type="text" inputmode="decimal" data-f="price" value="' + esc(r.price) + '" placeholder="0,00">' +
+        (sumBad ? ' <span class="tag-warn" title="Кол-во × цена не совпадает со суммой из счёта">⚠</span>' : '') + '</td>' +
       '<td class="w-cat"><select data-f="category">' + opts + '</select></td>' +
       '<td class="w-del"><button class="btn icon danger" type="button" data-act="row-del" title="Удалить строку">✕</button></td>' +
       '</tr>';
@@ -593,6 +706,7 @@
           '<input type="range" min="0" max="100" step="0.5" data-f="markup" value="' + (Number.isFinite(parseNum(inv.markup)) && parseNum(inv.markup) >= 0 ? parseNum(inv.markup) : rules.markup) + '"></div>' +
         '<span class="badge" data-role="badge"></span>' +
         '<button class="btn" type="button" data-act="inv-priority" title="Подставить ООО «Компания «Приоритет»">Приоритет</button>' +
+        '<button class="btn" type="button" data-act="inv-excel" title="Загрузить позиции из файла .xlsx/.csv">Загрузить Excel</button>' +
         '<button class="btn" type="button" data-act="inv-paste">Вставить из Excel</button>' +
         '<button class="btn" type="button" data-act="inv-pdf" title="Вставить текст PDF-счёта и разобрать позиции">Разобрать счёт</button>' +
         '<button class="btn danger" type="button" data-act="inv-del">Удалить счёт</button>' +
@@ -612,6 +726,7 @@
       if (el) updateInvoiceMeta(el, inv);
     });
     renderSupplierList();
+    updateLive();
   }
   function updateInvoiceMeta(invEl, inv) {
     let n = 0, sum = 0;
@@ -722,6 +837,7 @@
       if (rows.length) focusField(inv.id, rows[0].id, 'name');
     }
     else if (act === 'inv-paste' && inv) openPaste(inv.id);
+    else if (act === 'inv-excel' && inv) pickExcelFile(inv.id);
     else if (act === 'inv-pdf' && inv) openPdf(inv.id);
     else if (act === 'row-add' && inv) addRow(inv.id);
     else if (act === 'row-del' && inv) {
@@ -842,13 +958,14 @@
     if (!parsed.rows.length) { $('#paste-info').textContent = 'Не удалось распознать ни одной строки'; return; }
     const inv = findInvoice(pasteTarget);
     if (!inv) { closePaste(); return; }
-    const newRows = parsed.rows.map(r => Object.assign(newRow(), r));
+    const all = parsed.rows.map(r => Object.assign(newRow(), r));
     // убираем единственную пустую строку-заготовку
     if (inv.rows.length === 1 && isBlankRow(inv.rows[0])) inv.rows = [];
-    inv.rows.push(...newRows);
+    const { rows: merged, mergedCount } = mergeRows(inv.rows, all);
+    inv.rows = merged;
     closePaste();
     renderInvoices(); touch();
-    toast('Добавлено позиций: ' + parsed.rows.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : ''));
+    toast('Добавлено позиций: ' + all.length + (parsed.skipped ? ', пропущено: ' + parsed.skipped : '') + (mergedCount ? ', складывано в одну: ' + mergedCount : ''));
   }
 
   /* ---------- Проверка заполнения ---------- */
@@ -1066,6 +1183,12 @@
     }
     lines.push({ ok: true, text: mark });
 
+    // Повторы одной позиции в разных счетах — предупреждение (берём из одного)
+    if (res.warnings && res.warnings.length) {
+      const w = res.warnings.map(x => '«' + x.name + '» × ' + fmtQty(x.qty) + ' по цене ' + fmtCents(x.priceCents) + ' ₽ — есть в «' + x.invA + '» и «' + x.invB + '»').join('; ');
+      lines.push({ ok: true, warn: true, text: 'Повторы позиций в разных счетах (' + res.warnings.length + '): ' + w + ' — в КП позицию взяли из одного счёта.' });
+    }
+
     const sup = res.bySupplier.map(g =>
       '<div>' + esc(g.supplier) + ' — ' + g.count + ' поз., ' + (g.priority ? 'без наценки' : '+' + rate(g.effMarkup) + '%') +
       ', ' + fmtCents(g.finalCents) + ' ₽</div>').join('');
@@ -1074,13 +1197,13 @@
   }
   function renderChecks(v) {
     return '<h3>Проверка</h3>' +
-      v.lines.map(l => '<div class="check-line' + (l.ok ? '' : ' bad') + '"><span class="ico">' + (l.ok ? '✓' : '✗') + '</span><span>' + esc(l.text) + '</span></div>').join('') +
+      v.lines.map(l => '<div class="check-line' + (l.ok ? '' : ' bad') + (l.warn ? ' warn' : '') + '"><span class="ico">' + (l.ok ? (l.warn ? '⚠' : '✓') : '✗') + '</span><span>' + esc(l.text) + '</span></div>').join('') +
       '<div class="check-sup">' + v.sup + '</div>';
   }
   function checksAsText() {
     const v = generated && generated.verify;
     if (!v) return '';
-    return 'ПРОВЕРКА\n' + v.lines.map(l => (l.ok ? '✓ ' : '✗ ') + l.text).join('\n');
+    return 'ПРОВЕРКА\n' + v.lines.map(l => (l.ok ? (l.warn ? '⚠ ' : '✓ ') : '✗ ') + l.text).join('\n');
   }
 
   /* ---------- Формирование ---------- */
@@ -1236,6 +1359,8 @@
       ] },
     ];
     resetView();
+    renderInvoices();
+    updateLive();
     toast('Пример заполнен — нажмите «Сформировать КП»');
   }
 
@@ -1345,6 +1470,7 @@
   $('#pdf-cancel').addEventListener('click', closePdf);
   bindPdfMarkup();
   $('#pdf-pick').addEventListener('click', pickPdfFile);
+  $('#pdf-ocr').addEventListener('click', pickImageForOcr);
   $('#pdf-parse').addEventListener('click', runPdfParse);
   $('#pdf-add').addEventListener('click', addPdfRows);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });

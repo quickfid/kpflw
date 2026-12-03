@@ -26,6 +26,7 @@
       "buildResources": "build"
     },
     "files": [
+      "assets/**/*",
       "src/main.js",
       "src/preload.js",
       "src/renderer/index.html",
@@ -50,5 +51,8 @@
     "portable": {
       "artifactName": "КП-Помощник-${version}-portable.exe"
     }
+  },
+  "dependencies": {
+    "tesseract.js": "^5.1.1"
   }
 }

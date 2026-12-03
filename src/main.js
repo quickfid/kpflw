@@ -93,51 +93,90 @@ ipcMain.handle('pick-pdf', async () => {
 /* извлекаем текст из PDF без сторонних зависимостей: разбираем
    FlateDecode-потоки страниц и берём текстовые операторы (Tj/TJ).
    Для текстовых PDF достаточно; сканированные счета не читаем. */
+/* =====================================================================
+   Извлечение текста из PDF.
+   Поддерживает:
+   - простые шрифты (WinAnsi/Simple) — строки в скобках () и hex <>;
+   - составные шрифты Type0/CID с Encoding /Identity-H и ToUnicode CMap:
+     текст — это 2-байтные CID-коды, которые переводятся в символы через
+     CMap, привязанный к текущему шрифту (оператор Tf).
+   ===================================================================== */
+
 function extractText(filePath) {
   const raw = fs.readFileSync(filePath);
-  const bytes = new Uint8Array(raw);
-  const out = [];
-  // найти все потоки, декодировать zlib-компрессию и вычить строки
-  const streams = [];
-  let i = 0;
-  while (i < bytes.length) {
-    const idx = indexOf(bytes, 'stream', i);
-    if (idx < 0) break;
-    let s = idx + 6;
-    if (bytes[s] === 0x0d && bytes[s + 1] === 0x0a) s += 2;
-    else if (bytes[s] === 0x0a) s += 1;
-    let e = indexOf(bytes, 'endstream', s);
-    if (e < 0) break;
-    streams.push(bytes.subarray(s, e));
-    i = e + 9;
-  }
-  for (const st of streams) {
-    let data;
-    try {
-      // zlib: 0x78 заголовок
-      if (st[0] === 0x78 || st[0] === 0x1f && st[1] === 0x8b) data = inflate(st);
-      else data = st;
-    } catch (e) {
-      continue;
+
+  // ---- 1. Разобрали объекты PDF ----
+  const objs = parsePdfObjects(raw);
+
+  // ---- 2. Собрать CMap для каждого шрифта ----
+  // cmapsByFont: {fontObjNum -> Map(cid -> char)}
+  const cmapsByFont = new Map();
+  for (const [num, body] of Object.entries(objs)) {
+    const tu = /\/ToUnicode\s+(\d+)\s+0\s+R/.exec(body);
+    if (!tu) continue;
+    const cmapObj = objs[tu[1]];
+    if (!cmapObj) continue;
+    const stream = objStream(cmapObj);
+    if (!stream) continue;
+    const text = inflateIfZlib(stream).toString('latin1');
+    if (text.includes('beginbfchar') || text.includes('beginbfrange')) {
+      cmapsByFont.set(Number(num), parseCMap(text));
     }
+  }
+
+  // ---- 3. Собрать mapping: шрифт-имя (F1/F2/…) → CMap ----
+  // Для этого ищем в объектах страницы /Font << /F1 9 0 R … >>,
+  // затем по номеру шрифта-объекта берём его CMap.
+  const fontCmaps = {}; // { "F1": Map, ... }
+  for (const [num, body] of Object.entries(objs)) {
+    const fm = /\/Font\s*<<([^>]*)>>/.exec(body);
+    if (!fm) continue;
+    const refRe = /\/(F\d+)\s+(\d+)\s+0\s+R/g;
+    let rm;
+    while ((rm = refRe.exec(fm[1]))) {
+      const fontObjNum = rm[2];
+      if (cmapsByFont.has(Number(fontObjNum))) {
+        fontCmaps[rm[1]] = cmapsByFont.get(Number(fontObjNum));
+      }
+    }
+  }
+
+  // Декодировщик строки для шрифта: 2-байтные коды → символы через CMap.
+  // Если CMap отсутствует — как UTF-16BE, если печатно, иначе latin1.
+  const decodeForFont = (cmap) => (bytes) => {
+    if (!cmap) return decodeGeneric(bytes);
+    let out = '';
+    for (let i = 0; i + 1 < bytes.length; i += 2) {
+      const code = (bytes[i] << 8) | bytes[i + 1];
+      out += cmap.get(code) || '';
+    }
+    return out;
+  };
+
+  // ---- 4. Разобрали content-потоки (только с Tf/Tj/TJ) ----
+  const streams = collectStreams(raw);
+  const out = [];
+  for (const st of streams) {
+    const data = inflateIfZlib(st);
     if (!data) continue;
-    // взять содержимое скобок ( ) и убрать escape
-    const text = readPdfStrings(data);
+    const s = data.toString('latin1');
+    // пропускаем не-content-стримы (font-программы, изображения и т.п.)
+    if (!/\bTf\b/.test(s) && !/\bT[jJ]\b/.test(s)) continue;
+    const text = parseContentStream(s, fontCmaps, decodeForFont);
     if (text) out.push(text);
   }
-  const full = out.join('\n');
-  return full;
+  return out.join('\n');
 }
 
-function indexOf(bytes, str, from) {
-  for (let i = from; i <= bytes.length - str.length; i++) {
-    let ok = true;
-    for (let j = 0; j < str.length; j++) {
-      if (bytes[i + j] !== str.charCodeAt(j)) { ok = false; break; }
+/* ---- утилиты ---- */
+function inflateIfZlib(bytes) {
+  const b = Buffer.from(bytes);
+  try {
+    if (b[0] === 0x78 || (b[0] === 0x1f && b[1] === 0x8b)) {
+      return zlib.inflateSync(b);
     }
-    if (ok) return i;
-  }
-  return -1;
+  } catch (e) { /* не zlib — оставляем как есть */ }
+  return b;
 }
 
 function inflate(bytes) {
@@ -145,39 +184,144 @@ function inflate(bytes) {
   return zlib.inflateSync(Buffer.from(bytes));
 }
 
-function readPdfStrings(data) {
-  const s = Buffer.from(data).toString('latin1');
-  const parts = [];
-  let depth = 0, start = -1;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '(') { depth++; if (depth === 1) start = i + 1; }
-    else if (c === ')') {
-      depth--;
-      if (depth === 0 && start > 0) {
-        parts.push(unEscape(s.slice(start, i)));
-        start = -1;
-      }
-    } else if (c === '<' && depth === 0) {
-      // hex-строка: до пары закрывающих < >
-      let j = i + 1;
-      while (j < s.length && s[j] !== '>') j++;
-      parts.push(decodeHexString(s.slice(i + 1, j)));
-      i = j;
-    }
+/* собрать все stream-потоки из PDF (нативный Buffer.indexOf — быстрый) */
+function collectStreams(raw) {
+  const streams = [];
+  let i = 0;
+  while (i < raw.length) {
+    const idx = raw.indexOf('stream', i);
+    if (idx < 0) break;
+    let s = idx + 6;
+    if (raw[s] === 0x0d && raw[s + 1] === 0x0a) s += 2;
+    else if (raw[s] === 0x0a) s += 1;
+    let e = raw.indexOf('endstream', s);
+    if (e < 0) break;
+    streams.push(raw.subarray(s, e));
+    i = e + 9;
   }
-  return parts.filter(x => x && x.trim()).join('\n');
+  return streams;
 }
 
-/* hex-строка: пары байт. Декодируем как UTF-16BE, если результат состоит
-   из печатных символов и знаков препинации; иначе — побайтово в latin1. */
-function decodeHexString(hex) {
-  const clean = hex.replace(/[^0-9a-fA-F]/g, '');
-  if (clean.length < 2) return '';
-  const bytes = [];
-  for (let i = 0; i + 1 < clean.length; i += 2) {
-    bytes.push(parseInt(clean.slice(i, i + 2), 16));
+/* разобрать объекты PDF: {num: bodyText}.
+   Ищем «N 0 obj», объект заканчивается на «endobj». */
+function parsePdfObjects(raw) {
+  const objs = {};
+  const latin = raw.toString('latin1');
+  const pat = /\d+\s+0\s+obj/g;
+  let m;
+  while ((m = pat.exec(latin))) {
+    const num = m[0].split(/\s+/)[0];
+    const objStart = m.index + m[0].length;
+    const endTag = raw.indexOf('endobj', objStart);
+    if (endTag < 0) break;
+    objs[num] = latin.slice(objStart, endTag);
   }
+  return objs;
+}
+
+/* вытащить содержимое stream из объекта (если есть) */
+function objStream(body) {
+  const sm = /stream\r?\n?/.exec(body);
+  if (!sm) return null;
+  const start = sm.index + sm[0].length;
+  const end = body.indexOf('endstream', start);
+  if (end < 0) return null;
+  return Buffer.from(body.slice(start, end), 'latin1');
+}
+
+/* разобрать ToUnicode CMap: извлекаем beginbfchar/beginbfrange пары.
+   Пропускаем begincodespacerange (это диапазон кодов, а не mapping). */
+function parseCMap(cmapText) {
+  const map = new Map();
+  // убираем блок codespacerange, чтобы не перехватить <0000> <FFFF>
+  const body = cmapText.replace(/begincodespacerange[\s\S]*?endcodespacerange/g, '');
+  const re = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g;
+  let m;
+  while ((m = re.exec(body))) {
+    const cid = parseInt(m[1], 16);
+    const uni = parseInt(m[2], 16);
+    map.set(cid, String.fromCharCode(uni));
+  }
+  return map;
+}
+
+/* разобрать content-стрим: следить за Tf (текущий шрифт), декодировать Tj/TJ.
+   В TJ-массиве [ (str) num (str) ... ] все строки — части одной строки,
+   их нужно конкатенировать; числовые элементы — регулировка интервала.
+   Блок BT ... ET — одна печатная строка (в типичных счетах в нём один Td
+   и один TJ); поэтому разбиваем по BT/ET и конкатенируем всё внутри блока.
+   Также учитываем Td/TD/T* как перенос строки для более сложных документов. */
+function parseContentStream(s, fontCmaps, decodeForFont) {
+  const lines = [];
+  let curFont = null;
+  let curLine = [];   // чарки текущей строки
+
+  const flush = () => {
+    if (curLine.length) {
+      lines.push(curLine.join(''));
+      curLine = [];
+    }
+  };
+
+  // разобьём на BT...ET блоки; всё вне блоков (предоператоры) пропускаем,
+  // но ловим Tf, чтобы знать шрифт.
+  const blockRe = /BT([\s\S]*?)ET/g;
+  let bm;
+  while ((bm = blockRe.exec(s))) {
+    const block = bm[1];
+    // текущий шрифт: ищем Tf в блоке
+    const tfm = /(\/(F\d+)\s+[\d.]+\s+Tf)/.exec(block);
+    if (tfm) curFont = tfm[2];
+
+    // TJ-массивы: все (...) и <...> внутри — части одной строки
+    const tjRe = /\[([^\]]*)\]\s*TJ/g;
+    let tm;
+    while ((tm = tjRe.exec(block))) {
+      const inner = tm[1];
+      const dec = decodeForFont(fontCmaps[curFont]);
+      const subRe = /(?:\((?:[^()\\]|\\.|(?:\((?:[^()\\]|\\.)*\)))*\)|<[0-9a-fA-F]+>)/g;
+      let sm;
+      while ((sm = subRe.exec(inner))) {
+        const piece = decodePiece(sm[0], dec);
+        if (piece) curLine.push(piece);
+      }
+      continue;
+    }
+    // Tj: одна строка (литерная или hex)
+    const tj2Re = /((?:\([^()\\]|\\.)*\)|<[0-9a-fA-F]+>)\s*Tj/g;
+    let t2m;
+    while ((t2m = tj2Re.exec(block))) {
+      const dec = decodeForFont(fontCmaps[curFont]);
+      const piece = decodePiece(t2m[1], dec);
+      if (piece) curLine.push(piece);
+    }
+    // в этом PDF каждый BT..ET — одна строка, поэтому после блока flush
+    flush();
+  }
+  flush();
+  return lines.filter(l => l && l.trim()).join('\n');
+}
+
+/* декодировать одну строку-фрагмент ((…) или <…>) через dec(bytes) */
+function decodePiece(str, dec) {
+  let bytes;
+  if (str[0] === '(') {
+    const raw = unEscape(str.slice(1, str.length - 1));
+    // unEscape возвращает строку по кодам (latin1); переведём в массив байт
+    bytes = [];
+    for (let i = 0; i < raw.length; i++) bytes.push(raw.charCodeAt(i) & 0xff);
+  } else {
+    const clean = str.slice(1, -1).replace(/[^0-9a-fA-F]/g, '');
+    bytes = [];
+    for (let i = 0; i + 1 < clean.length; i += 2) {
+      bytes.push(parseInt(clean.slice(i, i + 2), 16));
+    }
+  }
+  return dec(bytes);
+}
+
+/* декодировать строку без CMap: UTF-16BE если печатно, иначе latin1 */
+function decodeGeneric(bytes) {
   let utf16 = '';
   for (let i = 0; i + 1 < bytes.length; i += 2) {
     utf16 += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
@@ -203,9 +347,10 @@ function unEscape(s) {
       else if (n === 'r') { out += '\r'; i++; }
       else if (n === 't') { out += '\t'; i++; }
       else if (n === '0' || (n >= '0' && n <= '7')) {
-        const hex = s.slice(i + 1, i + 3).match(/^[0-7]{1,3}/);
-        out += String.fromCharCode(parseInt(hex ? hex[0] : n, 8));
-        i += (hex ? hex[0].length : 1) + 1;
+        // октальный escape: до 3 значащих цифр (\001, \377)
+        const oct = s.slice(i + 1, i + 4).match(/^[0-7]{1,3}/);
+        out += String.fromCharCode(parseInt(oct ? oct[0] : n, 8));
+        i += (oct ? oct[0].length : 1); // +1 не нужен: for-цикл уже сделает i++
       } else { out += n; i++; }
     } else out += s[i];
   }
@@ -380,6 +525,177 @@ function crc32(buf) {
   }
   return (~c) >>> 0;
 }
+
+/* ---------- Выбор изображения для распознавания ---------- */
+ipcMain.handle('pick-image', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: 'Фото или скан счёта для распознавания',
+    properties: ['openFile'],
+    filters: [{
+      name: 'Изображения',
+      extensions: ['png', 'jpg', 'jpeg', 'bmp', 'tif', 'tiff', 'webp'],
+    }, { name: 'Любой файл', extensions: ['*'] }],
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  return { canceled: false, filePath: filePaths[0] };
+});
+
+/* ---------- Распознавание текста на изображениях (OCR) ---------- */
+/* Фото/скан счёта → текст → затем parseInvoiceText. Работает локально,
+   без интернета, через Tesseract.js (ядро и языки в assets/ocr). */
+ipcMain.handle('ocr-image', async (e, filePath) => {
+  try {
+    const raw = fs.readFileSync(filePath);
+    const { recognizeImage } = require('./ocr.js');
+    const result = await recognizeImage(raw);
+    return { canceled: false, text: result.text, confidence: result.confidence };
+  } catch (err) {
+    return { canceled: false, text: '', confidence: 0, error: err.message };
+  }
+});
+
+/* =====================================================================
+   Чтение XLSX (Excel): распаковка zip + разбор XML.
+   Без сторонних зависимостей. Возвращает массив рядов, каждый ряд —
+   массив значений клеток (строки/числа/пустое).
+   ===================================================================== */
+const zlib = require('zlib');
+
+function readZip(buf) {
+  // Сканируем локальные заголовки файлов (подходит для большинства zip)
+  // Локальный заголовок: sig(4) ver(2) flags(2) method(2) time(2) date(2)
+  //   crc(4) compSize(4) uncompSize(4) nameLen(2) extraLen(2) name...
+  const files = new Map();
+  let i = 0;
+  while (i + 4 <= buf.length) {
+    if (buf.readUInt32LE(i) !== 0x04034b50) break;       // local file header
+    const method = buf.readUInt16LE(i + 8);
+    const compSize = buf.readUInt32LE(i + 18);
+    const nameLen = buf.readUInt16LE(i + 26);
+    const extraLen = buf.readUInt16LE(i + 28);
+    const name = buf.slice(i + 30, i + 30 + nameLen).toString('utf8');
+    const dataStart = i + 30 + nameLen + extraLen;
+    const data = buf.slice(dataStart, dataStart + compSize);
+    let content;
+    try {
+      content = method === 8 ? zlib.inflateRawSync(data) : data;
+    } catch (e) {
+      content = data;
+    }
+    files.set(name, content);
+    i = dataStart + compSize;
+  }
+  return files;
+}
+
+function xmlText(s) {
+  return s.replace(/<[^>]+>/g, '');
+}
+
+function parseSharedStrings(xml) {
+  if (!xml) return [];
+  const out = [];
+  const re = /<si\b[^>]*>([\s\S]*?)<\/si>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    // собрать все <t> в si (может быть несколько для rich text)
+    const parts = [];
+    const tre = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+    let t;
+    while ((t = tre.exec(m[1]))) parts.push(xmlText(t[1]));
+    out.push(parts.join(''));
+  }
+  return out;
+}
+
+function colToIndex(ref) {
+  const m = /^([A-Z]+)/.exec(ref);
+  if (!m) return 0;
+  let n = 0;
+  for (const ch of m[1]) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+function parseSheet(xml, shared) {
+  const rows = [];
+  const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g;
+  let rm;
+  while ((rm = rowRe.exec(xml))) {
+    const cells = [];
+    const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    let cm;
+    while ((cm = cellRe.exec(rm[1]))) {
+      const attrs = cm[1];
+      const body = cm[2];
+      const refM = /r="([A-Z]+\d+)"/.exec(attrs);
+      const typeM = /t="([^"]+)"/.exec(attrs);
+      const type = typeM ? typeM[1] : 'n';
+      let val = '';
+      const vM = /<v\b[^>]*>([\s\S]*?)<\/v>/.exec(body);
+      const isM = /<is\b[^>]*>([\s\S]*?)<\/is>/.exec(body);
+      if (type === 's' && vM) {
+        val = shared[parseInt(vM[1], 10)] != null ? shared[parseInt(vM[1], 10)] : '';
+      } else if (type === 'inlineStr' && isM) {
+        val = xmlText(isM[1]);
+      } else if (vM) {
+        val = xmlText(vM[1]);
+      }
+      const idx = refM ? colToIndex(refM[1]) : cells.length;
+      cells[idx] = val;
+    }
+    rows.push(cells);
+  }
+  return rows;
+}
+
+function readXlsx(filePath) {
+  const buf = fs.readFileSync(filePath);
+  const zip = readZip(buf);
+  let shared = [];
+  let sheetName = 'xl/worksheets/sheet1.xml';
+  if (zip.has('xl/sharedStrings.xml')) shared = parseSharedStrings(zip.get('xl/sharedStrings.xml').toString('utf8'));
+  // найти первый лист (sheet1, иначе первый по порядку)
+  if (!zip.has(sheetName)) {
+    const sheets = Array.from(zip.keys()).filter(k => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort();
+    if (sheets.length) sheetName = sheets[0];
+  }
+  if (!zip.has(sheetName)) throw new Error('В файле нет листов');
+  return parseSheet(zip.get(sheetName).toString('utf8'), shared);
+}
+
+/* ---------- Загрузка файла (PDF / Excel / CSV) ---------- */
+ipcMain.handle('pick-file', async (e, kind) => {
+  const isExcel = kind === 'excel';
+  const filters = isExcel
+    ? [{ name: 'Excel и CSV', extensions: ['xlsx', 'csv'] }, { name: 'Любой файл', extensions: ['*'] }]
+    : [{ name: 'PDF', extensions: ['pdf'] }, { name: 'Любой файл', extensions: ['*'] }];
+  const { canceled, filePaths } = await dialog.showOpenDialog({
+    title: isExcel ? 'Загрузить КП из Excel' : 'Загрузить счёт из PDF',
+    properties: ['openFile'],
+    filters,
+  });
+  if (canceled || !filePaths.length) return { canceled: true };
+  const filePath = filePaths[0];
+  const ext = path.extname(filePath).toLowerCase();
+  try {
+    if (isExcel) {
+      if (ext === '.csv') {
+        return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };
+      }
+      if (ext === '.xlsx') {
+        const rows = readXlsx(filePath);
+        return { canceled: false, filePath, kind: 'xlsx', rows };
+      }
+      // неизвестный расширение — попробуем как csv
+      return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };
+    }
+    // PDF
+    const text = extractText(filePath);
+    return { canceled: false, filePath, kind: 'pdf', text };
+  } catch (err) {
+    return { canceled: false, filePath, kind: 'error', error: err.message };
+  }
+});
 
 /* ---------- Окно ---------- */
 let mainWindow = null;

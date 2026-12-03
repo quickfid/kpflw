@@ -196,4 +196,72 @@ t('supplier is taken from the requisites block when there is no "Поставщ�
   assert.strictEqual(c.supplier, 'ООО «ВентКомплект»');
 });
 
+
+t('signature words (директор/президент/зам) are skipped as positions', () => {
+  const r = parseInvoiceText([
+    '1 Товар А 2 шт. 300,00 600,00',
+    'Директор ____ 12 345,00',
+    'Генеральный директор Иванов 5 000,00',
+    'Зам 7 200,00',
+  ].join('\n'));
+  assert.strictEqual(r.rows.length, 1, JSON.stringify(pick(r.rows)));
+  assert.strictEqual(r.rows[0].name, 'Товар А');
+});
+
+t('new units (штук/комплекта/баллон) are recognized', () => {
+  const a = parseInvoiceText('1 Кран 2 штук 300,00 600,00');
+  assert.strictEqual(a.rows.length, 1, JSON.stringify(pick(a.rows)));
+  assert.strictEqual(a.rows[0].unit, 'штук');
+  const b = parseInvoiceText('1 Устройство 3 комплекта 100,00 300,00');
+  assert.strictEqual(b.rows.length, 1, JSON.stringify(pick(b.rows)));
+  assert.strictEqual(b.rows[0].unit, 'комплекта');
+});
+
+t('skippedLines collects unparsed lines with 2+ numbers', () => {
+  const r = parseInvoiceText([
+    '1 Товар А 2 шт. 300,00 600,00',
+    'Исх 12/01 13/02',
+  ].join('\n'));
+  assert.strictEqual(r.rows.length, 1);
+  assert.strictEqual(r.skipped, 1);
+  assert.strictEqual(r.skippedLines.length, 1);
+  assert.ok(r.skippedLines[0].includes('Исх'), r.skippedLines[0]);
+});
+
+t('groups cell-per-line table (PDF-style rows)', () => {
+  // Счёт, выведенный по одной ячейке на строку, как в типичном PDF-счёте
+  const text = [
+    '№',
+    'Код',
+    'Товары (работы, услуги)',
+    'Количество',
+    'Цена',
+    'Ставка',
+    'НДС',
+    'Сумма НДС',
+    'Сумма',
+    '1',
+    '00-00019154',
+    'Рулонная изоляция Rockwool Wired mat 105 ALU1',
+    '25х1000х7 (7m2)',
+    '6',
+    'упак',
+    '3 825,80',
+    '22%',
+    '5 050,06',
+    '22 954,81',
+    'Итого:',
+    '22 954,81',
+  ].join('\n');
+  const r = parseInvoiceText(text);
+  assert.strictEqual(r.rows.length, 1, 'ровно одна позиция');
+  const row = r.rows[0];
+  assert.ok(row.name.includes('Рулонная изоляция'), row.name);
+  assert.strictEqual(row.qty, 6);
+  assert.strictEqual(row.unit, 'упак');
+  assert.strictEqual(row.price, 3825.8);
+  assert.strictEqual(row.sum, 22954.81);
+  assert.strictEqual(row.ok, true);
+});
+
 console.log('\nALL PARSER/RULES TESTS PASSED (' + n + ')');
