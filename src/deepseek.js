@@ -225,10 +225,20 @@ function baseHeaders(cookieHeader, token) {
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36',
     Accept: '*/*',
     'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept-Encoding': 'gzip, deflate, br',
     'Content-Type': 'application/json',
     Origin: BASE_URL,
     Referer: `${BASE_URL}/`,
     Cookie: cookieHeader || '',
+    // браузерные Sec-Fetch-* и client-hints: без них CloudFront/WAF DeepSeek
+    // отклоняет запрос из Node-fetch как «не браузер»
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-User': '?1',
+    'sec-ch-ua': '"Chromium";v="148", "Google Chrome";v="148", "Not?A_Brand";v="99"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"macOS"',
     'X-App-Version': APP_VERSION,
     'x-client-platform': 'web',
     'x-client-version': APP_VERSION,
@@ -258,6 +268,12 @@ class DeepSeekClient {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
+    // CloudFront/WAF иногда блокирует запрос ещё до DeepSeek
+    if (res.status === 403 && /CloudFront|request could not be satisfied|AccessDenied/i.test(text)) {
+      const err = new Error('Запрос к DeepSeek отклонён защитой (CloudFront/WAF). Проверьте, что авторизация корректна и возможно потребуется перезалогиниться.');
+      err.isCloudFrontBlock = true;
+      throw err;
+    }
     let json;
     try { json = JSON.parse(text); } catch (e) {
       if (res.status === 401 || res.status === 403) {
@@ -317,12 +333,17 @@ class DeepSeekClient {
     };
     const res = await fetch(`${BASE_URL}${COMPLETION_PATH}`, {
       method: 'POST',
-      headers: { ...this._headers(), 'X-DS-PoW-Response': pow },
+      headers: { ...this._headers(), Accept: 'text/event-stream', 'X-DS-PoW-Response': pow },
       body: JSON.stringify(body),
     });
     const contentType = String(res.headers.get('content-type') || '');
     if (!res.ok || !contentType.includes('text/event-stream')) {
       const text = await res.text();
+      if (res.status === 403 && /CloudFront|request could not be satisfied|AccessDenied/i.test(text)) {
+        const err = new Error('Запрос к DeepSeek отклонён защитой (CloudFront/WAF). Проверьте авторизацию или перезалогиньтесь.');
+        err.isCloudFrontBlock = true;
+        throw err;
+      }
       if (res.status === 401 || res.status === 403) {
         const err = new Error('Auth required during completion');
         err.isAuthError = true;
