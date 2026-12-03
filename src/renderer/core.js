@@ -48,6 +48,18 @@ function vatFromTotalCents(totalCents, rate) {
   return Math.floor((totalCents * r * 2 + den) / (2 * den));
 }
 
+/* Цена из счёта: priceKind — из какой колонки взята цена.
+   'incl' — «цена с НДС»: переводим в базу (без НДС) по ставке rate.
+   'excl'/'' — «цена без НДС» (или не указано): база = цена. */
+function priceKindToBase(priceCents, kind, rate) {
+  const c = toCents(priceCents);
+  if (kind === 'incl') {
+    const r = rate == null ? VAT_RATE : Number(rate);
+    if (r > 0) return Math.round(c * 100 / (100 + r));
+  }
+  return c;
+}
+
 /* ---------- Форматирование: 1 234,56 ---------- */
 function fmtCents(cents) {
   const neg = cents < 0;
@@ -231,7 +243,8 @@ function calculate(model, rules) {
         origin: 'invoice', invIndex: ii, rowIndex: ri,
         supplier, priority, fixed: !!r.fixed, last: false,
         name, qty: Number(r.qty), unit: String(r.unit || '').trim(),
-        baseCents: toCents(r.price),
+        baseCents: priceKindToBase(r.price, r.priceKind, R.vat),
+
         category: (r.category === '' || r.category == null) ? detectCategory(name) : Number(r.category),
       });
     });
@@ -509,6 +522,124 @@ function groupCellRows(lines) {
   return out;
 }
 
+/* =====================================================================
+   Разбор по заголовкам колонок (пункт «разбор по заголовкам»).
+   Находим строку-заголовок таблицы счёта, по ней строим схему колонок
+   (номер, наименование, кол-во, ед., цена без НДС / с НДС, ставка НДС,
+   сумма НДС, сумма) и по схеме распределяем значения в строках данных —
+   вместо «первое число = цена».
+   ===================================================================== */
+const SCH_KEYWORDS = [
+  { key: 'no',     re: /№|номер/i, kind: 'text' },
+  { key: 'name',   re: /наименование|наимен|название|наим\./i, kind: 'text' },
+  { key: 'qty',    re: /кол-?\s*во|колличество|количество|кол\./i, kind: 'num' },
+  { key: 'unit',   re: /ед\.?\s*(?:изм|единиц)?|единиц/i, kind: 'text' },
+  { key: 'excl',   re: /без\s*ндс/i, kind: 'num' },
+  { key: 'incl',   re: /(?<![\w])с\s*ндс/i, kind: 'num' },
+  { key: 'vatRate',re: /ставка\s*ндс|ставк[аи]\s*н/i, kind: 'num' },
+  { key: 'vatSum', re: /сумма\s*ндс/i, kind: 'num' },
+  { key: 'sum',    re: /(?<![\w])сумма(?!\s*ндс)|итог(?: по строк|ной)?/i, kind: 'num' },
+];
+
+/* Определить строку-заголовок и построить схему колонок в порядке следования. */
+function detectColumnSchema(lines) {
+  let best = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const hits = [];
+    for (const kw of SCH_KEYWORDS) {
+      const m = kw.re.exec(line);
+      if (m) hits.push({ key: kw.key, kind: kw.kind, pos: m.index });
+    }
+    if (hits.length < 3) continue;
+    // должна быть наименование + хотя бы два числовых колонки (или кол-во + цена/сумма)
+    const hasName = hits.some(h => h.key === 'name');
+    const numHits = hits.filter(h => h.kind === 'num');
+    if (!hasName || numHits.length < 2) continue;
+    hits.sort((a, b) => a.pos - b.pos);
+    // объединим «цена» (без/с НДС) — если оба, оставляем в порядке появления
+    const cols = [];
+    const seen = new Set();
+    for (const h of hits) {
+      if (seen.has(h.key)) continue;
+      // «с НДС» не должна претендовать на колонку, если уже есть «без НДС» в разных местах —
+      // но оба важны; пропускаем только точное дублирование того же ключа
+      seen.add(h.key);
+      cols.push({ key: h.key, kind: h.kind });
+    }
+    const score = hits.length + numHits.length;
+    if (!best || score > best.score) best = { index: i, cols, score };
+  }
+  if (!best) return null;
+  // после-единичные числовые колонки: цена(без/с), ставка, сумма НДС, сумма — по порядку
+  const afterUnit = best.cols.filter(c => c.key !== 'no' && c.key !== 'name' && c.key !== 'qty' && c.key !== 'unit');
+  const numericAfter = afterUnit.filter(c => c.kind === 'num');
+  const sumIdx = numericAfter.findIndex(c => c.key === 'sum');
+  return { headerIndex: best.index, cols: best.cols, numericAfter, sumIdx,
+    hasPrice: numericAfter.some(c => c.key === 'excl' || c.key === 'incl') };
+}
+
+/* По схеме разобрать строку данных. Возвращает кандидат позиции или null.
+   Базовая цена — из колонки «без НДС» (если есть), иначе «с НДС».
+   Сверка «кол-во × цена = сумма» — по цене с НДС (сумма всегда с НДС). */
+function parseRowBySchema(line, schema) {
+  const unitRe = new RegExp('(' + INV_UNIT + ')(?=\\s|$)', 'gi');
+  let um = unitRe.exec(line);
+  if (!um) return null;                       // нет единицы — пускаем на геуристику
+  const unit = um[1].replace(/\.$/, '');
+  const before = line.slice(0, um.index).trim();
+  const after = line.slice(um.index + um[0].length).trim();
+
+  // все числа до единицы; последнее — кол-во (оно прямо перед единицей)
+  const numRe = new RegExp(INV_NUM, 'g');
+  const beforeNums = [];
+  let bm;
+  while ((bm = numRe.exec(before)) !== null) beforeNums.push({ value: parseNum(bm[0]), start: bm.index });
+  if (!beforeNums.length) return null;
+  const qty = beforeNums[beforeNums.length - 1].value;
+  if (!(qty > 0)) return null;
+  const qtyStart = beforeNums[beforeNums.length - 1].start;
+  let nameText = before.slice(0, qtyStart).replace(/^[\s.,;:)\-–]+/, '').replace(/[\s.,;:\-–]+$/, '');
+  if (schema.cols.some(c => c.key === 'no')) nameText = nameText.replace(/^\d{1,4}\s*/, '');
+  if (!nameText || INV_SKIP.test(nameText) || INV_UNIT_ONLY.test(nameText)) return null;
+
+  const numCols = schema.numericAfter;          // [excl?, incl?, vatRate?, vatSum?, sum]
+  const want = numCols.length;
+  if (!want) return null;
+  const splits = invNumberSplits(after, 0, want + 1);
+  let best = null;
+  for (const sp of splits) {
+    if (sp.length !== want) continue;
+    const nums = sp.map(x => x.value);
+    // индексы колонок
+    const exclIdx = numCols.findIndex(c => c.key === 'excl');
+    const inclIdx = numCols.findIndex(c => c.key === 'incl');
+    const sumIdx = numCols.findIndex(c => c.key === 'sum');
+    const priceIdx = exclIdx >= 0 ? exclIdx : (inclIdx >= 0 ? inclIdx : 0);
+    const basePrice = nums[priceIdx];
+    if (!(basePrice >= 0)) continue;
+    // цена для сверки: с НДС, если есть, иначе база
+    const checkIdx = inclIdx >= 0 ? inclIdx : priceIdx;
+    const checkPrice = nums[checkIdx];
+    const sum = sumIdx >= 0 ? nums[sumIdx] : null;
+    const target = qty * checkPrice;
+    let ok = false, rank;
+    if (sum != null && Math.abs(target - sum) <= 0.02) { ok = true; rank = 0; }
+    else {
+      const err = sum != null ? Math.abs(target - sum) / Math.max(Math.abs(sum), 0.01) : 0;
+      if (err <= 0.1) { ok = false; rank = 1; }
+      else { ok = false; rank = 2; }
+    }
+    let score = rank;
+    for (let i = 0; i + 1 < sp.length; i++) score += invGroupBreak(sp[i], sp[i + 1]);
+    const priceKind = priceIdx === exclIdx ? 'excl' : (priceIdx === inclIdx ? 'incl' : '');
+    const c = { name: nameText, qty: qty, unit: unit, price: basePrice, sum: sum,
+      ok: ok, rank: rank, score: score, start: um.index, parts: nums.length, priceKind: priceKind };
+    if (!best || c.score < best.score) best = c;
+  }
+  return best;
+}
+
 function parseInvoiceText(text) {
   const lines = groupCellRows(String(text || '').replace(/\r\n?/g, '\n').split('\n').map(invNormalize).filter(Boolean));
   const tailOnly = new RegExp('^' + INV_NUM + '(?:\\s+' + INV_UNIT + ')?\\s+' + INV_NUM + '(?:\\s+' + INV_NUM + ')*$', 'i');
@@ -521,9 +652,11 @@ function parseInvoiceText(text) {
     const pm = labelRe.exec(lines[i]);
     if (pm) supplier = invCleanSupplier(pm[1]);
   }
+  const schema = detectColumnSchema(lines);                 // разбор по заголовкам колонок
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (labelRe.test(line)) continue;
+    if (schema && i === schema.headerIndex) continue;        // строка-заголовок
     // реквизиты без подписи «Поставщик:»: «ООО «…» ИНН …» или «ООО «…»» + строка «ИНН …»
     if (!supplier && /^(?:ООО|АО|ОАО|ЗАО|ПАО|ИП)\s+\S/i.test(line) &&
         (/(?:\s|^)(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(line) || /^(?:ИНН|КПП|ОГРН)(?=\s|$|\d)/i.test(lines[i + 1] || ''))) {
@@ -532,7 +665,9 @@ function parseInvoiceText(text) {
     }
     if (INV_SKIP.test(line)) continue;
     if (tailOnly.test(line)) continue;                    // «12 шт. 980,00 11 760,00» — хвост без наименования
-    let c = parsePositionLine(line);
+    let c = null;
+    if (schema && i > schema.headerIndex) c = parseRowBySchema(line, schema);   // приоритет — по колонкам
+    if (!c) c = parsePositionLine(line);                   // откат — геуристика
     if (!c && i + 1 < lines.length && tailOnly.test(lines[i + 1])) {   // наименование и числа на разных строках
       c = parsePositionLine(line + SEP_HARD + lines[i + 1]);
       if (c) i += 1;
@@ -579,6 +714,7 @@ function extractJson(text) {
     markupCents,
     lineSumCents,
     vatFromTotalCents,
+    priceKindToBase,
     fmtCents,
     parseDisplayed,
     fmtQty,
@@ -615,6 +751,8 @@ function extractJson(text) {
     invCandidate,
     parsePositionLine,
     invCleanSupplier,
+    detectColumnSchema,
+    parseRowBySchema,
     parseInvoiceText,
     extractJson,
   };

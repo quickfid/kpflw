@@ -69,7 +69,7 @@
   function nextNumber() { return String(lastNumber() + 1); }
 
   /* ---------- Состояние ---------- */
-  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', category: '', sum: '' }; }
+  function newRow() { return { id: uid(), name: '', qty: '', unit: '', price: '', priceKind: '', category: '', sum: '' }; }
   function newInvoice() { return { id: uid(), supplier: '', markup: '', rows: [newRow()] }; }
   function defaultState() {
     return {
@@ -99,6 +99,7 @@
       rows: (Array.isArray(inv.rows) ? inv.rows : []).map(r => ({
         id: r.id || uid(), name: String(r.name || ''), qty: String(r.qty == null ? '' : r.qty),
         unit: String(r.unit || ''), price: String(r.price == null ? '' : r.price),
+        priceKind: String(r.priceKind || ''),
         category: r.category == null ? '' : String(r.category),
       })),
     }));
@@ -638,13 +639,14 @@
     const parsed = parseInvoiceText($('#pdf-text').value);
     const bad = parsed.rows.filter(r => !r.ok).length;
     $('#pdf-table tbody').innerHTML = parsed.rows.map((r, i) =>
-      '<tr data-i="' + i + '">' +
+      '<tr data-i="' + i + '" data-kind="' + esc(r.priceKind) + '">' +
         '<td class="w-chk"><input type="checkbox" data-f="use" checked></td>' +
         '<td class="no">' + (i + 1) + '</td>' +
         '<td><input type="text" data-f="name" value="' + esc(r.name) + '"></td>' +
         '<td class="w-qty"><input type="text" data-f="qty" value="' + esc(fmtQty(r.qty)) + '"></td>' +
         '<td class="w-unit"><input type="text" data-f="unit" value="' + esc(r.unit) + '"></td>' +
         '<td class="w-price"><input type="text" data-f="price" value="' + esc(plainMoney(toCents(r.price))) + '"></td>' +
+        '<td class="w-kind">' + (r.priceKind === 'incl' ? 'с НДС' : (r.priceKind === 'excl' ? 'без НДС' : '')) + '</td>' +
         '<td class="w-sum" data-f="sum">' + (r.sum == null ? '—' : fmtCents(toCents(r.sum))) +
           (r.ok ? '' : ' <span class="tag-warn" title="Кол-во × цена не совпадает с суммой в счёте">⚠</span>') + '</td>' +
       '</tr>').join('');
@@ -669,7 +671,7 @@
       const v = f => $('input[data-f="' + f + '"]', tr).value;
       const sumCell = $('td[data-f="sum"]', tr);
       const sum = sumCell ? (sumCell.textContent || '').replace(/[^\d.,]/g, '') : '';
-      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), category: '', sum: sum });
+      return Object.assign(newRow(), { name: v('name').trim(), qty: String(parseNum(v('qty'))), unit: v('unit').trim(), price: String(parseNum(v('price'))), priceKind: tr.getAttribute('data-kind') || '', category: '', sum: sum });
     }).filter(r => r.name && parseNum(r.qty) > 0 && parseNum(r.price) >= 0);
     if (!rows.length) { toast('Не выбрано ни одной корректной строки'); return; }
     const sup = $('#pdf-supplier').value.trim();
@@ -802,6 +804,7 @@
       const key = (r.name || '').trim().toLowerCase() + '|' + parseNum(r.price);
       const found = rows.find(x => (x.name || '').trim().toLowerCase() + '|' + parseNum(x.price) === key);
       if (found) {
+        if (!found.priceKind && r.priceKind) found.priceKind = r.priceKind;
         found.qty = String(parseNum(found.qty) + parseNum(r.qty));
         if (found.sum !== '' && r.sum !== '') found.sum = String(parseNum(found.sum) + parseNum(r.sum));
         merged += 1;
@@ -1198,7 +1201,7 @@
       invoices: state.invoices.map(inv => ({
         supplier: inv.supplier,
         rows: inv.rows.filter(r => !isBlankRow(r)).map(r => ({
-          name: r.name, qty: parseNum(r.qty), unit: r.unit, price: parseNum(r.price), category: r.category,
+          name: r.name, qty: parseNum(r.qty), unit: r.unit, price: parseNum(r.price), priceKind: r.priceKind, category: r.category,
         })),
       })),
       deliveryLine: (d.included === 'yes' && d.asLine && parseNum(d.cost) > 0) ? { cost: parseNum(d.cost) } : null,
