@@ -115,6 +115,8 @@
   }
   .badge.prio { color: var(--ok); border-color: #b7e2c4; background: var(--ok-bg); }
   .badge.markup { color: var(--warn); border-color: #f0d799; background: var(--warn-bg); }
+  .priority-mark { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; white-space: nowrap; font-size: 13px; margin-bottom: 7px; user-select: none; }
+  .priority-mark input { width: 16px; height: 16px; accent-color: var(--ok); cursor: pointer; }
   .rows-wrap { overflow-x: auto; }
   table.rows { width: 100%; border-collapse: collapse; min-width: 900px; }
   table.rows th {

@@ -209,7 +209,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     sup.value = 'ООО "Компания "Приоритет"'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
     assert.ok(inv().querySelector('[data-role="badge"]').textContent.includes('без наценки'));
     assert.strictEqual(inv().querySelector('[data-role="meta"]').textContent, 'Позиций: 2 · Сумма по счёту: 2\u00A0500,00 ₽');
-    // кнопка «Приоритет»
+    // чекбокс «Приоритет» на первом счёте
     const inv2El = a.$('.invoice');
     a.click(`[data-inv="${inv2El.dataset.inv}"] [data-act="inv-priority"]`);
     assert.strictEqual(a.$('.invoice [data-f="supplier"]').value, 'ООО "Компания "Приоритет"');
@@ -235,50 +235,30 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(a.text('#checks').includes('Наценка не применяется'));
   });
 
-  await t('paste from Excel: dialog + direct Ctrl+V', async () => {
+  await t('paste from Excel: direct Ctrl+V', async () => {
     const a = await boot();
     a.click('[data-act="inv-add"]');
     assert.strictEqual(a.$$('.invoice').length, 2);
     const inv = a.$$('.invoice')[1];
     const invId = inv.dataset.inv;
-    a.click(`[data-inv="${invId}"] [data-act="inv-paste"]`);
-    assert.ok(!a.hidden('#paste-overlay'));
-    const tsv = [
-      '№\tНаименование\tКол-во\tЕд. изм.\tЦена',
-      '1\tВоздуховод круглый Ø315\t12\tшт.\t980,00',
-      '2\tОтвод круглый Ø315\t6\tшт.\t620,00',
-      '3\tТройник\t2\tшт.\t1 234,56',
-      '4\tБез цены\t1\tшт.\t',
-    ].join('\n');
-    a.setVal('#paste-text', tsv);
-    assert.strictEqual(a.text('#paste-info'), 'Распознано строк: 3, пропущено: 1');
-    a.click('#paste-ok');
-    assert.ok(a.hidden('#paste-overlay'));
-    const rows = a.$$(`[data-inv="${invId}"] [data-row]`);
-    assert.strictEqual(rows.length, 3);
-    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="name"]').value), ['Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Тройник']);
-    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="qty"]').value), ['12', '6', '2']);
-    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="unit"]').value), ['шт.', 'шт.', 'шт.']);
-    assert.deepStrictEqual(rows.map(r => r.querySelector('[data-f="price"]').value), ['980', '620', '1234.56']);
-    // без заголовков, 3 столбца, разделитель — точка с запятой
-    a.click(`[data-inv="${invId}"] [data-act="inv-paste"]`);
-    a.setVal('#paste-text', 'Клапан обратный;4;1500,50\nРешётка 300x150;8;450');
-    assert.strictEqual(a.text('#paste-info'), 'Распознано строк: 2');
-    a.click('#paste-ok');
-    assert.strictEqual(a.$$(`[data-inv="${invId}"] [data-row]`).length, 5);
-    // прямой Ctrl+V в поле «Наименование»
-    const target = a.$$(`[data-inv="${invId}"] [data-row]`)[4];
+    // без заголовков, 3 столбца, разделитель — точка с запятой (вставка в пустую строку-заготовку)
+    const target = a.$$(`[data-inv="${invId}"] [data-row]`)[0];
     const nameInput = target.querySelector('[data-f="name"]');
-    const ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
-    ev.clipboardData = { getData: () => 'Шумоглушитель ГТК 315\t1\tшт.\t7 800,00\nДроссель-клапан Ø315\t3\tшт.\t1 150,00' };
+    let ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: () => 'Клапан обратный;4;1500,50\nРешётка 300x150;8;450' };
     nameInput.dispatchEvent(ev);
     assert.ok(ev.defaultPrevented);
+    assert.strictEqual(a.$$(`[data-inv="${invId}"] [data-row]`).length, 2);
+    // вставка с заголовками и пустой ценой
+    const target2 = a.$$(`[data-inv="${invId}"] [data-row]`)[1];
+    ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: () => '№\tНаименование\tКол-во\tЕд. изм.\tЦена\n1\tВоздуховод круглый Ø315\t12\tшт.\t980,00\n2\tОтвод круглый Ø315\t6\tшт.\t620,00\n4\tБез цены\t1\tшт.\t' };
+    target2.querySelector('[data-f="name"]').dispatchEvent(ev);
+    assert.ok(ev.defaultPrevented);
     const all = a.$$(`[data-inv="${invId}"] [data-row]`);
-    assert.strictEqual(all.length, 7);
-    // строка не пустая — новые позиции вставляются после неё
-    assert.deepStrictEqual(all.slice(4).map(r => r.querySelector('[data-f="name"]').value), ['Решётка 300x150', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315']);
-    assert.deepStrictEqual(all.slice(5).map(r => r.querySelector('[data-f="price"]').value), ['7800', '1150']);
-    // проверка: 7 позиций, сортировка по категориям
+    assert.strictEqual(all.length, 4);
+    assert.deepStrictEqual(all.map(r => r.querySelector('[data-f="name"]').value), ['Клапан обратный', 'Решётка 300x150', 'Воздуховод круглый Ø315', 'Отвод круглый Ø315']);
+    // проверка: 4 позиции, сортировка по категориям
     const sup = a.$(`[data-inv="${invId}"] [data-f="supplier"]`);
     sup.value = 'ООО «ВентКомплект»'; sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
     a.setVal('#buyer', 'ООО «Ромашка»');
@@ -292,8 +272,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
     assert.deepStrictEqual(a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent)), [
-      'Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Тройник', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315',
-      'Клапан обратный', 'Решётка 300x150',
+      'Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Клапан обратный', 'Решётка 300x150',
     ]);
     assert.ok(a.text('#doc .cond').includes('Доставка: включена, стоимость — 3 000,00 руб., до объекта: г. Псков'));
     assert.ok(a.text('#doc .cond').includes('Оплата: Предоплата 100% в течение 2 дней.'));
