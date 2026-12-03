@@ -1148,14 +1148,32 @@
     let skipped = 0;
     if (!table.length) return { rows: out, skipped };
 
+    // ищем строку-заголовок таблицы в любой позиции: сверху могут быть
+    // реквизиты (банк, № счёта) — header узнаём по ключевым словам
+    let headIdx = -1;
+    for (let i = 0; i < table.length; i++) {
+      const h = table[i].map(c => c.toLowerCase().trim());
+      if (h.some(c => /наименован|товар|позици/.test(c)) &&
+          (h.some(c => /кол-?во|количеств/.test(c)) || h.some(c => /цена|стоимост/.test(c)))) {
+        headIdx = i;
+        break;
+      }
+    }
     // ведущий столбец «№» в шапке — убираем его из всех строк
-    if (table[0].length >= 2 && /^(№|n|#)$/i.test(table[0][0].trim())) {
+    if (headIdx >= 0 && table[headIdx].length >= 2 && /^(№|n|#)$/i.test(table[headIdx][0].trim())) {
       table = table.map(cols => cols.slice(1));
     }
 
-    const head = table[0].map(c => c.toLowerCase().trim());
-    const hasHeader = head.some(c => /наименован|товар|позици|кол-?во|количеств|цена|ед\.?\s*изм|единиц/.test(c));
+    let head, hasHeader = false;
     let idx = { name: 0, qty: 1, unit: 2, price: 3 };
+    if (headIdx >= 0) {
+      head = table[headIdx].map(c => c.toLowerCase().trim());
+      hasHeader = true;
+      table = table.slice(headIdx + 1);
+    } else {
+      head = table[0].map(c => c.toLowerCase().trim());
+      hasHeader = head.some(c => /наименован|товар|позици|кол-?во|количеств|цена|ед\.?\s*изм|единиц/.test(c));
+    }
     if (hasHeader) {
       idx = { name: -1, qty: -1, unit: -1, price: -1 };
       head.forEach((c, i) => {
@@ -1165,14 +1183,17 @@
         else if (idx.price < 0 && /цена|за\s*ед|стоимост/.test(c)) idx.price = i;
       });
       if (idx.name < 0) idx.name = 0;
-      table = table.slice(1);
+      table = table.slice(0);
     }
 
     for (const cols of table) {
       let cells = cols.map(c => c.trim());
-      // ведущий столбец «№» — пропускаем
-      if (cells.length >= 5 && /^\d{1,4}$/.test(cells[0])) cells = cells.slice(1);
+      // ведущий столбец «№» — пропускаем (только без заголовка:
+      // при заголовке индексы уже учитывают все колонки)
+      if (!hasHeader && cells.length >= 5 && /^\d{1,4}$/.test(cells[0])) cells = cells.slice(1);
       if (cells.length < 2) { skipped += 1; continue; }
+      // строки «ИТОГ/Всего/итоговая сумма» — не позиции
+      if (/^(итог|всего|итоговая|итоговая сумма|в сумме|суммарно|общая|подпись)/i.test(cells.join(' '))) { skipped += 1; continue; }
       let name = cells[idx.name] || '';
       let qty = '', unit = '', price = '';
       if (hasHeader && idx.qty >= 0 && idx.price >= 0) {
