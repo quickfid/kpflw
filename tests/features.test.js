@@ -170,6 +170,31 @@ const parseCsvLine = line => {
     assert.deepStrictEqual(a.errors, []);
   });
 
+  await t('PDF header invoice: priceKind flows to row and markup base is without NDS', async () => {
+    const a = await boot();
+    a.click('.invoice [data-act="inv-pdf"]');
+    a.setVal('#pdf-text', [
+      'Поставщик: ООО «ВентКомплект» ИНН 7810000000',
+      '№ Наименование Кол-во Ед. Цена с НДС Сумма',
+      '1 Воздуховод круглый Ø315 12 шт. 980,00 11 760,00',
+    ].join('\n'));
+    a.click('#pdf-parse');
+    assert.strictEqual(a.$$('#pdf-table tbody tr').length, 1);
+    // подсказка «с НДС» отображается в превью
+    assert.ok(norm(a.text('#pdf-table')).includes('с НДС'), a.text('#pdf-table'));
+    a.click('#pdf-add');
+    // цена остаётся 980, ноpriceKind = incl — база для наценки без НДС
+    const row = a.$('.invoice tbody tr');
+    assert.strictEqual(row.querySelector('input[data-f="price"]').value, '980');
+    // формирование: 980 с НДС -> база 803,28; итог below порога -> наценка 20% -> 963,94; *12
+    a.click('#btn-generate');
+    assert.ok(a.hidden('#errors'), a.text('#errors'));
+    const total = a.text('#doc [data-total]');
+    // 803,28 * 1,20 = 963,94; * 12 = 11 567,28
+    assert.ok(total.includes('11' + NB + '567,28'), 'итог: ' + total);
+    assert.deepStrictEqual(a.errors, []);
+  });
+
   await t('PDF loader: markup slider sets per-invoice markup', async () => {
     const a = await boot();
     a.click('.invoice [data-act="inv-pdf"]');

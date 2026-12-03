@@ -4,7 +4,7 @@ const path = require('path');
 const api = require(path.join(__dirname, '../src/renderer/core.js'));
 
 const { fmtCents, parseDisplayed, fmtQty, parseNum, isNumLike, markupCents, lineSumCents, vatFromTotalCents,
-  toCents, moneyToWords, wordsToInt, detectCategory, isPriority, calculate, CATEGORIES } = api;
+  toCents, moneyToWords, wordsToInt, detectCategory, isPriority, calculate, priceKindToBase, CATEGORIES } = api;
 
 const NB = '\u00A0';
 let n = 0;
@@ -310,6 +310,31 @@ t('per-invoice markup falls back to global', () => {
   const r = calculate(m, { markup: 12, markupAlt: 20, thresholdCents: 0, vat: 22 });
   assert.strictEqual(r.items[0].markup, 12);
   assert.strictEqual(r.bySupplier[0].markup, 12);
+});
+
+
+t('priceKindToBase: incl converts to base, excl/default keep price', () => {
+  assert.strictEqual(priceKindToBase(980, 'incl', 22), 80328);   // 980 с НДС 22% -> 803,28
+  assert.strictEqual(priceKindToBase(980, 'excl', 22), 98000);
+  assert.strictEqual(priceKindToBase(980, '', 22), 98000);
+  assert.strictEqual(priceKindToBase(980, undefined, 22), 98000);
+});
+
+t('calculate: priceKind incl uses price-without-NDS as markup base', () => {
+  // «1000 с НДС 22%» -> база 819,67; наценка 20% -> 983,61; кол-во 10
+  const m = { invoices: [{ supplier: 'ООО X', rows: [{ name: 'Товар', qty: 10, price: 1000, unit: 'шт.', priceKind: 'incl', category: '' }] }], deliveryLine: null };
+  const r = calculate(m, { markup: 20, markupAlt: 20, thresholdCents: 0, vat: 22 });
+  const it = r.items[0];
+  assert.strictEqual(it.baseCents, 81967);            // 1000 * 100 / 122 = 819,67
+  assert.strictEqual(it.priceCents, 98360);           // 81967 * 1.2 = 983,60 (floor)
+  assert.strictEqual(it.sumCents, 983600);            // * 10
+});
+
+t('calculate: priceKind excl/default keeps price as base (no change)', () => {
+  const m = { invoices: [{ supplier: 'ООО X', rows: [{ name: 'Товар', qty: 10, price: 1000, unit: 'шт.', priceKind: 'excl', category: '' }] }], deliveryLine: null };
+  const r = calculate(m, { markup: 20, markupAlt: 20, thresholdCents: 0, vat: 22 });
+  assert.strictEqual(r.items[0].baseCents, 100000);
+  assert.strictEqual(r.items[0].priceCents, 120000);
 });
 
 console.log('\nALL CORE TESTS PASSED (' + n + ')');

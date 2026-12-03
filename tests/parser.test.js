@@ -264,4 +264,72 @@ t('groups cell-per-line table (PDF-style rows)', () => {
   assert.strictEqual(row.ok, true);
 });
 
+
+t('header columns: price without NDS taken as base, NDS rate not mistaken for price', () => {
+  const text = [
+    'Поставщик: ООО «ВентКомплект» ИНН 7810000000',
+    '№ Наименование Кол-во Ед. изм. Цена без НДС Цена с НДС Ставка НДС Сумма',
+    '1 Воздуховод круглый Ø315 12 шт. 803,28 980,00 22 11 760,00',
+    '2 Отвод круглый Ø315 90° 6 шт. 508,20 620,00 22 3 720,00',
+    'Итого 15 480,00',
+  ].join('\n');
+  const r = parseInvoiceText(text);
+  assert.strictEqual(r.supplier, 'ООО «ВентКомплект»');
+  assert.strictEqual(r.rows.length, 2, JSON.stringify(r.rows));
+  const [a, b] = r.rows;
+  assert.strictEqual(a.name, 'Воздуховод круглый Ø315');
+  assert.strictEqual(a.qty, 12);
+  assert.strictEqual(a.unit, 'шт');
+  assert.strictEqual(a.price, 803.28);       // база — без НДС
+  assert.strictEqual(a.priceKind, 'excl');
+  assert.strictEqual(a.sum, 11760);          // сумма — с НДС
+  assert.strictEqual(a.ok, true);
+  assert.strictEqual(b.price, 508.2);
+  assert.strictEqual(b.priceKind, 'excl');
+  assert.strictEqual(b.sum, 3720);
+  assert.strictEqual(b.ok, true);
+  assert.strictEqual(r.skipped, 0);
+});
+
+t('header only «price with NDS»: priceKind = incl', () => {
+  const text = [
+    '№ Наименование Кол-во Ед. Цена с НДС Сумма',
+    '1 Кран 10 шт. 980,00 9 800,00',
+  ].join('\n');
+  const r = parseInvoiceText(text);
+  assert.strictEqual(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.strictEqual(row.name, 'Кран');
+  assert.strictEqual(row.price, 980);
+  assert.strictEqual(row.priceKind, 'incl');
+  assert.strictEqual(row.sum, 9800);
+  assert.strictEqual(row.ok, true);
+});
+
+t('header with «ставка НДС» column: rate is not taken as price', () => {
+  const text = [
+    '№ Наименование Кол-во Ед. Цена Ставка НДС Сумма',
+    '1 Вентиль 5 шт. 1 200,00 22 6 000,00',
+  ].join('\n');
+  const r = parseInvoiceText(text);
+  assert.strictEqual(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.strictEqual(row.name, 'Вентиль');
+  assert.strictEqual(row.price, 1200);
+  assert.strictEqual(row.sum, 6000);
+  assert.strictEqual(row.ok, true);
+});
+
+t('without header: heuristic still works and priceKind defaults', () => {
+  const text = '1 Воздуховод круглый Ø315 L=1000 12 шт. 980,00 11 760,00';
+  const r = parseInvoiceText(text);
+  assert.strictEqual(r.rows.length, 1);
+  const row = r.rows[0];
+  assert.strictEqual(row.name, 'Воздуховод круглый Ø315 L=1000');
+  assert.strictEqual(row.price, 980);
+  assert.strictEqual(row.sum, 11760);
+  assert.strictEqual(row.ok, true);
+  assert.strictEqual(row.priceKind, undefined);
+});
+
 console.log('\nALL PARSER/RULES TESTS PASSED (' + n + ')');
