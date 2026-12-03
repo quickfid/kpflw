@@ -4,7 +4,7 @@
    - хранит данные в файле рядом с программой,
    - открывает PDF-счета и сохраняет КП в PDF без диалога печати.
    ===================================================================== */
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -621,6 +621,68 @@ ipcMain.handle('ai-complete', async (e, messages, opts) => {
   }
 });
 
+/* Окно входа в DeepSeek.
+   Открывает chat.deepseek.com во вложенном окне с прелоадом, который
+   добавляет кнопку «Готово — войти». При нажатии собираем cookie
+   (через session — ловим и HttpOnly) и userToken из localStorage,
+   сохраняем авторизацию и закрываем окно. */
+let loginWindow = null;
+
+ipcMain.handle('ai-login', async () => {
+  try {
+    if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.close(); loginWindow = null; }
+    const win = new BrowserWindow({
+      width: 1080,
+      height: 740,
+      title: 'Вход в DeepSeek',
+      parent: mainWindow || undefined,
+      modal: false,
+      webPreferences: {
+        preload: path.join(__dirname, 'login-preload.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: false,
+      },
+    });
+    loginWindow = win;
+    win.setMenuBarVisibility(false);
+    // внешние ссылки ( если DeepSeek открывает их ) — в систему, а не в приложение
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    win.loadURL('https://chat.deepseek.com/');
+
+    const finish = new Promise((resolve) => {
+      win.webContents.on('ipc-message', async (event, channel, token) => {
+        if (channel !== 'ai-login-finish') return;
+        try {
+          // cookie для домена chat.deepseek.com
+          const cookies = await session.defaultSession.cookies.get({ domain: 'chat.deepseek.com' });
+          const cookieHeader = cookies.map(c => c.name + '=' + c.value).join('; ');
+          const data = storeLoad();
+          data[DEEPSEEK_AUTH_KEY] = { cookieHeader: cookieHeader, token: String(token || '') };
+          storeSave(data);
+          resolve({ ok: true, cookieHeader: cookieHeader, token: String(token || '') });
+        } catch (err) {
+          resolve({ ok: false, error: err.message });
+        } finally {
+          try { win.close(); } catch (e) { /* уже закрыто */ }
+          loginWindow = null;
+        }
+      });
+    });
+
+    return await Promise.race([
+      finish,
+      new Promise((resolve) => win.once('closed', () => resolve({ ok: false, error: 'Окно входа закрыто без авторизации' }))),
+    ]);
+  } catch (err) {
+    loginWindow = null;
+    return { ok: false, error: err.message };
+  }
+});
+
 /* =====================================================================
    Чтение XLSX (Excel): распаковка zip + разбор XML.
    Без сторонних зависимостей. Возвращает массив рядов, каждый ряд —
@@ -689,11 +751,14 @@ function parseSheet(xml, shared) {
   let rm;
   while ((rm = rowRe.exec(xml))) {
     const cells = [];
-    const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/g;
+    // ячейки: <c ...>...</c> и самозакрывающиеся <c .../>
+    // (пустые ячейки Excel записываются именно как <c r="B1"/>)
+    const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cm;
+    let autoIdx = 0;
     while ((cm = cellRe.exec(rm[1]))) {
       const attrs = cm[1];
-      const body = cm[2];
+      const body = cm[2] || '';
       const refM = /r="([A-Z]+\d+)"/.exec(attrs);
       const typeM = /t="([^"]+)"/.exec(attrs);
       const type = typeM ? typeM[1] : 'n';
@@ -707,8 +772,9 @@ function parseSheet(xml, shared) {
       } else if (vM) {
         val = xmlText(vM[1]);
       }
-      const idx = refM ? colToIndex(refM[1]) : cells.length;
+      const idx = refM ? colToIndex(refM[1]) : autoIdx;
       cells[idx] = val;
+      autoIdx = Math.max(autoIdx, idx) + 1;
     }
     rows.push(cells);
   }

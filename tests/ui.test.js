@@ -359,6 +359,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(a.$('#ai-cookie'), 'no #ai-cookie in settings');
     assert.ok(a.$('#ai-token'), 'no #ai-token in settings');
     assert.ok(a.$('#ai-model'), 'no #ai-model in settings');
+    assert.ok(a.$('#ai-login'), 'no #ai-login button in settings');
     assert.strictEqual(a.val('#ai-model'), 'deepseek-reasoner');
     // без авторизации — статус «не настроено»
     assert.ok(a.text('#ai-status').includes('не настроено'), 'status: ' + a.text('#ai-status'));
@@ -375,6 +376,14 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     await new Promise(r => setTimeout(r, 50));
     assert.ok(!a.hidden('#ai-result'), 'ai-result hidden');
     assert.ok(a.text('#ai-result').includes('Не настроена авторизация'), 'ai-result: ' + a.text('#ai-result'));
+  });
+
+  await t('AI-block: login button without bridge shows toast', async () => {
+    const a = await boot();
+    a.click('#btn-settings');
+    a.click('#ai-login');
+    await new Promise(r => setTimeout(r, 30));
+    assert.ok(a.text('#toast').includes('Окно входа'), 'toast: ' + a.text('#toast'));
   });
 
   await t('draft autosave + restore', async () => {

@@ -197,6 +197,30 @@
     try { await window.kp.aiSetAuth(aiAuth.cookieHeader, aiAuth.token); } catch (e) { /* браузер */ }
     aiUpdateStatus();
   }
+  /* окно входа в DeepSeek: открывает chat.deepseek.com,
+     пользователь входит и нажимает «Готово» — IPC сохраняет cookie+токен */
+  async function aiLogin() {
+    if (!window.kp || typeof window.kp.aiLogin !== 'function') {
+      toast('Окно входа доступно только в приложении');
+      return;
+    }
+    const btn = $('#ai-login');
+    if (btn) { btn.disabled = true; btn.textContent = 'Вход…'; }
+    try {
+      const res = await window.kp.aiLogin();
+      if (res && res.ok) {
+        toast('Вход в DeepSeek выполнен — авторизация сохранена');
+      } else {
+        toast('Вход не выполнен: ' + ((res && res.error) || 'закрыто без авторизации'));
+      }
+    } catch (e) {
+      toast('Ошибка входа: ' + (e && e.message ? e.message : 'неизвестно'));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Войти в DeepSeek'; }
+      await aiLoadAuth();
+    }
+  }
+
   /* вызов модели; cb(err, text) */
   async function aiCall(messages, cb) {
     if (!aiAuth.cookieHeader || !aiAuth.token) {
@@ -1691,6 +1715,7 @@
   $('#ai-categorize').addEventListener('click', aiCategorize);
   $('#ai-conditions').addEventListener('click', aiConditions);
   $('#ai-check').addEventListener('click', aiCheck);
+  $('#ai-login').addEventListener('click', aiLogin);
   $('#pdf-overlay').addEventListener('click', e => { if (e.target === $('#pdf-overlay')) closePdf(); });
 
   $('#paste-cancel').addEventListener('click', closePaste);

@@ -256,8 +256,14 @@
 
     <hr class="sep">
     <h3>AI-помощник (DeepSeek, бесплатно)</h3>
-    <p class="hint">Бесплатная модель DeepSeek помогает распознавать позиции из счёта, подбирать категории и структурировать условия. Необходима авторизация: cookie + токен из браузера (см. инструкцию). Сессия живёт несколько дней — при ошибке перезалогиньтесь.</p>
+    <p class="hint">Бесплатная модель DeepSeek помогает распознавать позиции из счёта, подбирать категории и структурировать условия. Нажмите «Войти в DeepSeek» — откроется окно DeepSeek: войдите, затем нажмите «Готово — войти в приложение», и cookie с токеном сохранятся автоматически. Вручную заполнить поля ниже можно, если нужно. Сессия живёт несколько дней — при ошибке перезалогиньтесь.</p>
     <div class="grid">
+      <div class="field col-12">
+        <div class="inline">
+          <button class="btn primary" id="ai-login" type="button" title="Откроется окно входа на chat.deepseek.com">Войти в DeepSeek</button>
+          <span class="hint">Откроется окно DeepSeek: войдите, затем нажмите «Готово — войти в приложение». Cookie и токен соберутся автоматически.</span>
+        </div>
+      </div>
       <div class="field col-12"><label for="ai-cookie">Cookie (заголовок из DevTools → Application → Cookies → chat.deepseek.com)</label><textarea id="ai-cookie" rows="2" placeholder="ds_session_id=...; другой=..."></textarea></div>
       <div class="field col-12"><label for="ai-token">Токен (userToken из localStorage)</label><input id="ai-token" type="password" placeholder="sk-... или значение userToken"></div>
       <div class="field col-6"><label for="ai-model">Модель</label>
