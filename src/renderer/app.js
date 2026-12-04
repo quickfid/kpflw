@@ -4,6 +4,9 @@
   /* Ядро работает и в браузере (window.KPCore), и в Node; здесь берём
      из него все функции расчёта и парсинга. */
   const KP = window.KPCore || {};
+  /* 3.9: чистые хелперы вынесены в util.js (window.KPUtil).
+     Если util.js не загружен — используются локальные аналоги. */
+  const U = window.KPUtil || {};
   const { CATEGORIES, DEFAULT_RULES, toCents, lineSumCents, vatFromTotalCents, fmtCents,
     parseDisplayed, fmtQty, parseNum, isNumLike, plural, wordsToInt, detectCategory,
     isPriority, calculate, parseInvoiceText } = KP;
@@ -34,15 +37,22 @@
   const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
   let uidSeq = 0;
-  function uid() { uidSeq += 1; return 'i' + Date.now().toString(36) + uidSeq.toString(36) + Math.random().toString(36).slice(2, 6); }
+  function uid() {
+    if (U.uid) return U.uid();
+    uidSeq += 1;
+    return 'i' + Date.now().toString(36) + uidSeq.toString(36) + Math.random().toString(36).slice(2, 6);
+  }
   function esc(s) {
+    if (U.esc) return U.esc(s);
     return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   }
   function todayISO() {
+    if (U.todayISO) return U.todayISO();
     const d = new Date(), p = n => String(n).padStart(2, '0');
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
   }
   function isoToRu(iso) {
+    if (U.isoToRu) return U.isoToRu(iso);
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
     return m ? m[3] + '.' + m[2] + '.' + m[1] : (iso || '');
   }
@@ -123,11 +133,16 @@
       markupAlt: num(r.markupAlt, DEFAULT_RULES.markupAlt, 0, 1000),
       threshold: num(r.threshold, DEFAULT_RULES.thresholdCents / 100, 0, 1e12),
       vat: num(r.vat, DEFAULT_RULES.vat, 0, 100),
+      thresholdEnabled: !!(r && r.thresholdEnabled),
+      categoryRules: Array.isArray(r && r.categoryRules) ? r.categoryRules.map(c => ({
+        category: String(c && c.category != null ? c.category : ''),
+        keywords: Array.isArray(c && c.keywords) ? c.keywords.map(k => String(k).toLowerCase()).filter(Boolean) : [],
+      })).filter(c => c.category) : [],
     };
   }
   let rules = sanitizeRules(lsGet(LS.rules, null));
   function coreRules() {
-    return { markup: rules.markup, markupAlt: rules.markupAlt, thresholdCents: Math.round(rules.threshold * 100), vat: rules.vat };
+    return { markup: rules.markup, markupAlt: rules.markupAlt, thresholdCents: Math.round(rules.threshold * 100), vat: rules.vat, thresholdEnabled: rules.thresholdEnabled, categoryRules: rules.categoryRules || [] };
   }
   function rate(v) { return String(v).replace('.', ','); }
   function openSettings() {
@@ -135,6 +150,7 @@
     $('#rule-markup-alt').value = rate(rules.markupAlt);
     $('#rule-threshold').value = rate(rules.threshold);
     $('#rule-vat').value = rate(rules.vat);
+    $('#rule-threshold-enabled').checked = !!rules.thresholdEnabled;
     // AI-auth: загружаем из хранилища
     aiLoadAuth();
     $('#settings-overlay').hidden = false;
@@ -144,6 +160,8 @@
     rules = sanitizeRules({
       markup: $('#rule-markup').value, markupAlt: $('#rule-markup-alt').value,
       threshold: $('#rule-threshold').value, vat: $('#rule-vat').value,
+      thresholdEnabled: $('#rule-threshold-enabled').checked,
+      categoryRules: (rules.categoryRules || []),
     });
     lsSet(LS.rules, rules);
     // AI-auth сохраняем
@@ -154,23 +172,25 @@
     toast('Настройки расчёта сохранены');
   }
   /* ---------- AI-помощник (DeepSeek) ---------- */
-  let aiAuth = { cookieHeader: '', token: '', model: 'deepseek-reasoner' };
+  let aiAuth = { cookieHeader: '', token: '', apiKey: '', model: 'deepseek-reasoner' };
 
   async function aiLoadAuth() {
     try {
       const a = await window.kp.aiGetAuth();
       aiAuth.cookieHeader = a.cookieHeader || '';
       aiAuth.token = a.token || '';
+      aiAuth.apiKey = a.apiKey || '';
     } catch (e) { /* не в приложении — браузере */ }
     $('#ai-cookie').value = aiAuth.cookieHeader;
     $('#ai-token').value = aiAuth.token;
+    $('#ai-apikey').value = aiAuth.apiKey;
     $('#ai-model').value = aiAuth.model;
     aiUpdateStatus();
   }
   function aiUpdateStatus() {
     const el = $('#ai-status');
     if (!el) return;
-    if (aiAuth.cookieHeader && aiAuth.token) {
+    if ((aiAuth.cookieHeader && aiAuth.token) || aiAuth.apiKey) {
       el.textContent = 'настроено';
       el.className = 'static ok';
     } else {
@@ -181,8 +201,9 @@
   async function aiSaveAuth() {
     aiAuth.cookieHeader = $('#ai-cookie').value.trim();
     aiAuth.token = $('#ai-token').value.trim();
+    aiAuth.apiKey = $('#ai-apikey').value.trim();
     aiAuth.model = $('#ai-model').value;
-    try { await window.kp.aiSetAuth(aiAuth.cookieHeader, aiAuth.token); } catch (e) { /* браузер */ }
+    try { await window.kp.aiSetAuth(aiAuth.cookieHeader, aiAuth.token, aiAuth.apiKey); } catch (e) { /* браузер */ }
     aiUpdateStatus();
   }
   /* окно входа в DeepSeek: открывает chat.deepseek.com,
@@ -248,10 +269,13 @@
     const positions = aiCollectPositions();
     if (!positions.length) { toast('Нет позиций для анализа'); return; }
     const list = positions.map((p, i) => (i + 1) + '. ' + (p.name || '(пустое)')).join('\n');
-    const msg = 'Ты помощник по формированию коммерческих предложений (КП) на расходные материалы и комплектующие для систем вентиляции.' +
-      'Есть фиксированный порядок категорий для сортировки: ' + CATEGORIES.join('; ') + '.' +
-      'Проанализируй список позиций и для каждой выбери одну категорию из этого списка (точное совпадение).' +
-      'Если позицию нельзя однозначно отнести — выбери «Прочее».' +
+    const cr = rules.categoryRules || [];
+    const catList = cr.map(c => c.category).filter(Boolean);
+    const msg = 'Ты помощник по формированию коммерческих предложений (КП).' +
+      (catList.length ? ' Есть список категорий для сортировки: ' + catList.join('; ') + '.' +
+        'Проанализируй список позиций и для каждой выбери одну категорию из этого списка (точное совпадение).' +
+        'Если позицию нельзя однозначно отнести — выбери «Без категории».' :
+        'Категоризация выключена — можно не указывать категории.') +
       'Возвращай ТОЛЬКО JSON: {"items":[{"i":номер,"category":"название категории"}]} без пояснений.\n\nПозиции:\n' + list;
     aiCall([{ role: 'user', content: msg }], (err, text) => {
       if (err) { aiResult(err.message, true); return; }
@@ -261,7 +285,7 @@
       let applied = 0;
       positions.forEach((p, i) => {
         const item = json.items.find((it) => Number(it.i) === i + 1);
-        if (item && item.category && CATEGORIES.indexOf(item.category) >= 0) {
+        if (item && item.category && catList.indexOf(item.category) >= 0) {
           const [invIdx, rowIdx] = p.key.split(':').map(Number);
           state.invoices[invIdx].rows[rowIdx].category = item.category;
           applied++;
@@ -392,8 +416,8 @@
     const res = await window.kp.saveToFolder(folder, fname, html);
     if (res && res.ok) toast('КП выгружено в папку реестра');
   }
-  function oneLine(s) { return String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(); }
-  function plainMoney(cents) { return (Math.round(cents) / 100).toFixed(2).replace('.', ','); }
+  function oneLine(s) { return U.oneLine ? U.oneLine(s) : String(s == null ? '' : s).replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function plainMoney(cents) { return U.plainMoney ? U.plainMoney(cents) : (Math.round(cents) / 100).toFixed(2).replace('.', ','); }
   function upsertRegistry(res) {
     const entry = {
       number: state.number, date: state.date, buyer: state.buyer.trim(), count: res.count, pct: res.pct,
@@ -490,10 +514,11 @@
 
   /* ---------- CSV ---------- */
   function csvCell(v) {
+    if (U.csvCell) return U.csvCell(v);
     const s = String(v == null ? '' : v);
     return /[;"\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
-  function toCsv(rows) { return '\uFEFF' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'); }
+  function toCsv(rows) { return U.toCsv ? U.toCsv(rows) : '\uFEFF' + rows.map(r => r.map(csvCell).join(';')).join('\r\n'); }
   function exportRegistryCsv() {
     download('Реестр-КП.csv', toCsv([REG_HEADERS].concat(loadRegistry().map(regRowValues))), 'text/csv;charset=utf-8');
   }
@@ -523,7 +548,7 @@
     // лист «Позиции» — расширенная таблица
     const posRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС', 'Поставщик', 'Категория']];
     res.items.forEach(it => posRows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents),
-      it.origin === 'delivery' ? 'Доставка' : it.supplier, CATEGORIES[it.category]]));
+      it.origin === 'delivery' ? 'Доставка' : it.supplier, it.category || '']));
 
     window.kp.exportXlsx('КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.xlsx',
       [{ name: 'КП', rows: docRows }, { name: 'Позиции', rows: posRows }]);
@@ -688,6 +713,7 @@
 
   /* ---------- Уведомления ---------- */
   function toast(msg) {
+    if (undoStack.length === 0) { const el = $('#undo-toast'); if (el) el.hidden = true; }
     const el = $('#toast');
     el.textContent = msg;
     el.classList.add('show');
@@ -701,6 +727,42 @@
       $('#autosave-note').textContent = ok ? 'Черновик сохранён в браузере' : 'Автосохранение недоступно — пользуйтесь «Сохранить черновик»';
     }, 400);
   }
+  /* 3.14: undo-буфер — последний удалённый элемент (строка или счёт)
+     можно восстановить кнопкой «Отменить» (Ctrl+Z или тап по тосту). */
+  let undoStack = [];   // { kind, invId, rowId?, invoice? }
+  function pushUndo(entry) { undoStack.push(entry); if (undoStack.length > 20) undoStack.shift(); }
+  function undoLast() {
+    const entry = undoStack.pop();
+    if (!entry) { toast('Nothing to undo'); return; }
+    if (entry.kind === 'row') {
+      const inv = findInvoice(entry.invId);
+      if (inv) {
+        const r = entry.row;
+        if (!r) return;
+        // восстанавливаем в исходную позицию
+        const at = Math.max(0, Math.min(entry.rowIndex, inv.rows.length));
+        inv.rows.splice(at, 0, r);
+        renderInvoices(); touch();
+        toast('Строка восстановлена');
+      }
+    } else if (entry.kind === 'invoice') {
+      const inv = entry.invoice;
+      if (inv && !findInvoice(inv.id)) {
+        state.invoices.splice(entry.index, 0, inv);
+        renderInvoices(); touch();
+        toast('Счёт восстановлен');
+      }
+    }
+  }
+  function showUndoToast() {
+    const el = $('#undo-toast');
+    if (!el) return;
+    el.hidden = false;
+    el.textContent = 'Отменить последнее действие (Ctrl+Z)';
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => { el.hidden = true; }, 5000);
+  }
+
   function touch() {
     if (generated) { stale = true; $('#stale').hidden = false; }
     $('#errors').hidden = true;
@@ -793,11 +855,12 @@
   }
 
   /* ---------- Счета ---------- */
-  function isBlankRow(r) { return !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
+  function isBlankRow(r) { return U.isBlankRow ? U.isBlankRow(r) : !r.name.trim() && !r.qty.trim() && !r.unit.trim() && !r.price.trim(); }
 
   // Сложение одинаковых позиций внутри одного счёта: если по наименованию и цене
   // уже есть строка, к её количеству прибавляем новое (и сумму, если обе есть).
   function mergeRows(existing, incoming) {
+    if (U.mergeRows) return U.mergeRows(existing, incoming);
     const rows = existing.slice();
     let merged = 0;
     for (const r of incoming) {
@@ -816,9 +879,13 @@
   }
 
   function rowHtml(r, j) {
-    const opts = ['<option value="">' + esc('Авто: ' + CATEGORIES[detectCategory(r.name)]) + '</option>']
-      .concat(CATEGORIES.map((c, k) =>
-        '<option value="' + k + '"' + (String(r.category) === String(k) ? ' selected' : '') + '>' + esc(c) + '</option>')).join('');
+    // Категории — пользовательские данные (rules.categoryRules), не константы ядра.
+    const cr = rules.categoryRules || [];
+    const auto = detectCategory(r.name, cr);
+    const catName = (r.category === '' || r.category == null) ? auto : r.category;
+    const opts = ['<option value="">' + esc(catName ? 'Авто: ' + catName : 'Без категории') + '</option>']
+      .concat(cr.map((c, k) =>
+        '<option value="' + esc(c.category) + '"' + (String(r.category) === String(c.category) ? ' selected' : '') + '>' + esc(c.category) + '</option>')).join('');
     // ⚠ если из счёта есть сумма, а кол-во × цена не совпадает
     const q = parseNum(r.qty), p = parseNum(r.price), s = parseNum(r.sum);
     const sumBad = (r.sum != null && r.sum !== '' && Number.isFinite(q) && Number.isFinite(p) && Number.isFinite(s)
@@ -912,8 +979,11 @@
   function removeRow(invId, rowId) {
     const inv = findInvoice(invId);
     if (!inv) return;
+    const idx = inv.rows.findIndex(r => r.id === rowId);
+    const row = idx >= 0 ? inv.rows[idx] : null;
     inv.rows = inv.rows.filter(r => r.id !== rowId);
     if (!inv.rows.length) inv.rows.push(newRow());
+    if (row) { pushUndo({ kind: 'row', invId, row, rowIndex: idx }); showUndoToast(); }
     renderInvoices(); touch();
   }
   function addInvoice() {
@@ -923,8 +993,11 @@
     focusField(inv.id, null, 'supplier');
   }
   function removeInvoice(invId) {
+    const idx = state.invoices.findIndex(x => x.id === invId);
+    const inv = idx >= 0 ? state.invoices[idx] : null;
     state.invoices = state.invoices.filter(x => x.id !== invId);
     if (!state.invoices.length) state.invoices.push(newInvoice());
+    if (inv) { pushUndo({ kind: 'invoice', invId, invoice: inv, index: idx }); showUndoToast(); }
     renderInvoices(); touch();
   }
   function renderSupplierList() {
@@ -954,7 +1027,7 @@
       row[f] = t.value;
       if (f === 'name' && row.category === '') {
         const opt = $('select[data-f="category"] option[value=""]', rowEl);
-        if (opt) opt.textContent = 'Авто: ' + CATEGORIES[detectCategory(row.name)];
+        if (opt) { const ac = detectCategory(row.name, rules.categoryRules || []); opt.textContent = ac ? 'Авто: ' + ac : 'Без категории'; }
       }
       updateInvoiceMeta(invEl, inv);
     }
@@ -985,6 +1058,7 @@
     }
   }
   function onInvoicesKeydown(e) {
+    if (e.key === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undoLast(); return; }
     if (e.key !== 'Enter') return;
     const t = e.target;
     if (!t.dataset || !t.dataset.f || t.tagName === 'SELECT') return;
@@ -1029,6 +1103,7 @@
 
   /* ---------- Разбор вставки из Excel ---------- */
   function parsePasted(text) {
+    if (U.parsePasted) return U.parsePasted(text);
     const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n').filter(l => l.trim() !== '');
     const split = line => {
       if (line.indexOf('\t') >= 0) return line.split('\t');
@@ -1513,6 +1588,14 @@
   $('#invoices').addEventListener('paste', onInvoicesPaste);
 
   $('#btn-generate').addEventListener('click', () => generate(false));
+  const undoEl = $('#undo-toast');
+  if (undoEl) undoEl.addEventListener('click', () => undoLast());
+  // 3.13: уведомление о доступной новейшей версии
+  if (window.kp && typeof window.kp.onUpdateAvailable === 'function') {
+    window.kp.onUpdateAvailable((info) => {
+      toast('Доступна новая версия v' + (info && info.version ? info.version : '') + ' — обновите приложение');
+    });
+  }
   $('#btn-clear').addEventListener('click', clearInvoices);
   $('#btn-example').addEventListener('click', fillExample);
   $('#btn-new').addEventListener('click', newKp);

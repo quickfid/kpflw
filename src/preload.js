@@ -16,11 +16,16 @@ contextBridge.exposeInMainWorld('kp', {
   pickImage: () => ipcRenderer.invoke('pick-image'),
   ocrImage: (filePath) => ipcRenderer.invoke('ocr-image', filePath),
   aiGetAuth: () => ipcRenderer.invoke('ai-get-auth'),
-  aiSetAuth: (cookieHeader, token) => ipcRenderer.invoke('ai-set-auth', cookieHeader, token),
+  aiSetAuth: (cookieHeader, token, apiKey) => ipcRenderer.invoke('ai-set-auth', cookieHeader, token, apiKey),
   aiLogin: () => ipcRenderer.invoke('ai-login'),
   aiComplete: (messages, opts) => ipcRenderer.invoke('ai-complete', messages, opts),
   printToPdf: (html, suggestedName) => ipcRenderer.invoke('print-to-pdf', html, suggestedName),
   copy: (text, done) => ipcRenderer.invoke('copy-text', text).then((ok) => { if (done) done(); }, () => { if (done) done(); }),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   exportXlsx: (filename, sheets) => ipcRenderer.invoke('export-xlsx', filename, sheets),
+  onUpdateAvailable: (cb) => {
+    const listener = (e, data) => cb(data);
+    ipcRenderer.on('update-available', listener);
+    return () => ipcRenderer.removeListener('update-available', listener);
+  },
 });

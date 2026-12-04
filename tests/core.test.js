@@ -83,38 +83,26 @@ t('words round trip', () => {
     assert.strictEqual(wordsToInt(m.text.split(/\s+/).slice(0, -3).join(' ')), Math.floor(c / 100));
   }
 });
-t('category detection', () => {
-  const cases = [
-    ['Воздуховод круглый Ø315 L=1000', 0],
-    ['Воздуховод спирально-навивной 315', 0],
-    ['Труба круглая оцинкованная Ø200', 0],
-    ['Воздуховод прямоугольный 500x300', 1],
-    ['Воздуховод 600х400', 1],
-    ['Отвод круглый Ø315 90°', 2],
-    ['Переход круглый Ø315/Ø250', 3],
-    ['Тройник круглый Ø315', 4],
-    ['Шумоглушитель ГТК 315', 5],
-    ['Дроссель-клапан Ø315', 6],
-    ['Клапан дроссельный КВК', 6],
-    ['Клапан обратный КО 500x300', 7],
-    ['Клапан огнезадерживающий', 7],
-    ['Решётка вентиляционная 300x150', 8],
-    ['Решетка круглая', 8],
-    ['Диффузор круглый Ø200', 9],
-    ['Анемостат А100', 9],
-    ['Изоляция трубная K-FLEX ST 28x13', 10],
-    ['Трубка изоляционная Энергофлекс', 10],
-    ['Изоляция рулонная K-FLEX AIR 10 мм', 11],
-    ['Изолон 5 мм', 11],
-    ['Лента алюминиевая', 12],
-    ['Кронштейн', 12],
-    ['', 12],
+t('category detection: null without rules, keyword-based with rules', () => {
+  // Без правил — категорий нет (null), не фиктивное «Прочее»
+  assert.strictEqual(detectCategory('Воздуховод круглый Ø315'), null);
+  assert.strictEqual(detectCategory('Кронштейн'), null);
+  assert.strictEqual(detectCategory(''), null);
+  // С правилами пользователя — подбираем по ключевым словам
+  const rules = [
+    { category: 0, keywords: ['воздуховод круглый', 'труба'] },
+    { category: 1, keywords: ['воздуховод прямоугольный'] },
+    { category: 5, keywords: ['шумоглушитель'] },
+    { category: 7, keywords: ['клапан'] },
   ];
-  for (const [name, exp] of cases) {
-    const got = detectCategory(name);
-    assert.strictEqual(got, exp, name + ' => ' + CATEGORIES[got] + ' (expected ' + CATEGORIES[exp] + ')');
-  }
+  assert.strictEqual(detectCategory('Воздуховод круглый Ø315 L=1000', rules), 0);
+  assert.strictEqual(detectCategory('Воздуховод прямоугольный 500x300', rules), 1);
+  assert.strictEqual(detectCategory('Шумоглушитель ГТК 315', rules), 5);
+  assert.strictEqual(detectCategory('Клапан обратный КО', rules), 7);
+  // не подходит ни одно правило — null
+  assert.strictEqual(detectCategory('Кронштейн', rules), null);
 });
+
 t('priority detection', () => {
   assert.ok(isPriority('ООО "Компания "Приоритет"'));
   assert.ok(isPriority('ООО «Компания «Приоритет»'));
@@ -153,7 +141,7 @@ const demo = () => ({
 });
 
 t('demo: 15% -> below threshold -> 20%', () => {
-  const r = calculate(demo());
+  const r = calculate(demo(), { thresholdEnabled: true });
   assert.strictEqual(r.count, 12);
   assert.strictEqual(r.expectedCount, 12);
   assert.strictEqual(r.invoiceCount, 3);
@@ -162,19 +150,20 @@ t('demo: 15% -> below threshold -> 20%', () => {
   assert.strictEqual(r.pct, 20);
   assert.strictEqual(r.totalCents, 8048000);
   assert.strictEqual(r.vatCents, 1451279);
+  // Категории по умолчанию выключены — сортировка по названию
   assert.deepStrictEqual(r.items.map(i => i.name), [
-    'Воздуховод круглый Ø315 L=1000',
-    'Воздуховод прямоугольный 500x300',
-    'Отвод круглый Ø315 90°',
-    'Переход круглый Ø315/Ø250',
+    'Изоляция рулонная K-FLEX AIR 10 мм',
+    'Изоляция трубная K-FLEX ST 28x13',
+    'Диффузор круглый Ø200',
+    'Решётка вентиляционная 300x150',
+    'Дроссель-клапан Ø315',
     'Тройник круглый Ø315',
     'Шумоглушитель ГТК 315',
-    'Дроссель-клапан Ø315',
+    'Отвод круглый Ø315 90°',
+    'Переход круглый Ø315/Ø250',
+    'Воздуховод круглый Ø315 L=1000',
+    'Воздуховод прямоугольный 500x300',
     'Клапан обратный КО 500x300',
-    'Решётка вентиляционная 300x150',
-    'Диффузор круглый Ø200',
-    'Изоляция трубная K-FLEX ST 28x13',
-    'Изоляция рулонная K-FLEX AIR 10 мм',
   ]);
   assert.deepStrictEqual(r.items.map(i => i.no), [1,2,3,4,5,6,7,8,9,10,11,12]);
   // Приоритет без наценки
@@ -199,7 +188,7 @@ t('demo: 15% -> below threshold -> 20%', () => {
 t('above threshold: keep 15%', () => {
   const m = demo();
   m.invoices[1].rows[0].qty = 200; // 200 * 980 = 196 000
-  const r = calculate(m);
+  const r = calculate(m, { thresholdEnabled: true });
   assert.ok(r.total15Cents >= 15000000);
   assert.strictEqual(r.useAlt, false);
   assert.strictEqual(r.pct, 15);
@@ -210,14 +199,14 @@ t('above threshold: keep 15%', () => {
 
 t('exactly at threshold: keep 15%', () => {
   const m = { invoices: [{ supplier: 'ООО X', rows: [row('Товар', 1, 130434.78)] }], deliveryLine: null };
-  const r = calculate(m);
+  const r = calculate(m, { thresholdEnabled: true });
   assert.strictEqual(r.total15Cents, 15000000); // 130434.78 * 1.15 = 150000.00 (150000 - 0.003 -> 149999.997 -> 150000.00)
   assert.strictEqual(r.useAlt, false);
 });
 
 t('just below threshold: 20%', () => {
   const m = { invoices: [{ supplier: 'ООО X', rows: [row('Товар', 1, 130434.77)] }], deliveryLine: null };
-  const r = calculate(m);
+  const r = calculate(m, { thresholdEnabled: true });
   assert.strictEqual(r.total15Cents, 14999999);
   assert.strictEqual(r.useAlt, true);
   assert.strictEqual(r.pct, 20);
@@ -232,21 +221,29 @@ t('identical positions stay separate + size sorting', () => {
   ], deliveryLine: null };
   const r = calculate(m);
   assert.strictEqual(r.count, 8);
+  // Категории выключены — сортировка по названию (с числовым сравнением)
   assert.deepStrictEqual(r.items.map(i => i.name), [
-    'Воздуховод круглый Ø160', 'Воздуховод круглый Ø200', 'Воздуховод круглый Ø315', 'Воздуховод круглый Ø315', 'Воздуховод круглый Ø400',
-    'Воздуховод прямоугольный 300x100', 'Воздуховод прямоугольный 300x150', 'Воздуховод прямоугольный 400x200',
+    'Воздуховод круглый Ø160', 'Воздуховод круглый Ø200', 'Воздуховод прямоугольный 300x100',
+    'Воздуховод прямоугольный 300x150', 'Воздуховод круглый Ø315', 'Воздуховод круглый Ø315',
+    'Воздуховод круглый Ø400', 'Воздуховод прямоугольный 400x200',
   ]);
 });
 
 t('manual category override', () => {
-  const m = { invoices: [{ supplier: 'A', rows: [row('Шумоглушитель ГТК 315', 1, 100, 'шт.', 12), row('Отвод', 1, 100)] }], deliveryLine: null };
-  const r = calculate(m);
+  // Категории — данные правил: ручная категория-название уважается при сортировке.
+  const m = { invoices: [{ supplier: 'A', rows: [row('Шумоглушитель ГТК 315', 1, 100, 'шт.', 'Шумоглушители'), row('Отвод', 1, 100)] }], deliveryLine: null };
+  const rules = { categoryRules: [
+    { category: 'Воздуховоды', keywords: ['воздуховод'] },
+    { category: 'Отводы', keywords: ['отвод'] },
+    { category: 'Шумоглушители', keywords: ['шумоглуш'] },
+  ] };
+  const r = calculate(m, rules);
   assert.deepStrictEqual(r.items.map(i => i.name), ['Отвод', 'Шумоглушитель ГТК 315']);
 });
 
 t('delivery line: last, no markup, counts in threshold', () => {
   const m = { invoices: [{ supplier: 'A', rows: [row('Товар', 1, 100000)] }], deliveryLine: { cost: 5000 } };
-  const r = calculate(m);
+  const r = calculate(m, { thresholdEnabled: true });
   assert.strictEqual(r.count, 2);
   assert.strictEqual(r.expectedCount, 2);
   assert.strictEqual(r.items[1].name, 'Доставка');
@@ -258,9 +255,9 @@ t('delivery line: last, no markup, counts in threshold', () => {
 
 t('delivery line can push total over the threshold', () => {
   const base = { invoices: [{ supplier: 'A', rows: [row('Товар', 1, 120000)] }], deliveryLine: null };
-  assert.strictEqual(calculate(base).pct, 20); // 138 000 < 150 000
+  assert.strictEqual(calculate(base, { thresholdEnabled: true }).pct, 20); // 138 000 < 150 000
   const withDelivery = { invoices: base.invoices, deliveryLine: { cost: 20000 } };
-  const r = calculate(withDelivery);
+  const r = calculate(withDelivery, { thresholdEnabled: true });
   assert.strictEqual(r.total15Cents, 13800000 + 2000000);
   assert.strictEqual(r.pct, 15);
   assert.strictEqual(r.totalCents, 15800000);
@@ -273,12 +270,12 @@ t('fractional qty and blank rows', () => {
   ] }], deliveryLine: null };
   const r = calculate(m);
   assert.strictEqual(r.count, 2);
-  // «Изоляция» без уточнения — «Прочее», поэтому «Отвод» идёт первым
-  assert.strictEqual(r.items[0].name, 'Отвод');
-  assert.strictEqual(r.items[0].priceCents, 0);
-  assert.strictEqual(r.items[1].name, 'Изоляция');
-  assert.strictEqual(r.items[1].priceCents, 12012);
-  assert.strictEqual(r.items[1].sumCents, 30030);
+  // Категории выключены — сортировка по названию: «Изоляция» перед «Отводом»
+  assert.strictEqual(r.items[0].name, 'Изоляция');
+  assert.strictEqual(r.items[0].priceCents, 11512);   // 100,10 × 1,15 = 115,12 (порог выключен — 15%)
+  assert.strictEqual(r.items[0].sumCents, 28780);      // 115,12 × 2,5
+  assert.strictEqual(r.items[1].name, 'Отвод');
+  assert.strictEqual(r.items[1].priceCents, 0);
 });
 
 t('per-invoice markup via slider', () => {
