@@ -22,7 +22,20 @@
   body {
     font: 14px/1.45 Arial, Helvetica, sans-serif;
     color: var(--ink);
-    background: var(--bg);
+    /* Фото человека растянуто как фон приложения, с градиентным наложением
+       для читаемости: верх светлее, низ плавно уходит в синий оттенок */
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(180deg,
+        rgba(234, 239, 247, .92) 0%,
+        rgba(234, 239, 247, .62) 34%,
+        rgba(34, 87, 212, .22) 68%,
+        rgba(18, 42, 82, .34) 100%),
+      url('../../assets/photo.jpg');
+    background-size: cover;
+    background-position: center 26%;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
   }
   button, input, select, textarea { font: inherit; color: inherit; }
 
@@ -31,22 +44,8 @@
     font-family: Georgia, "Times New Roman", serif;
   }
 
-  /* ---------- Фото ответственного (левый нижний угол, размытый фон) ---------- */
-  .photo-mark {
-    position: fixed; left: 0; bottom: 0; z-index: 5;
-    height: 150px; width: 190px; overflow: hidden; pointer-events: none;
-  }
-  .photo-mark::before {
-    content: ''; position: absolute; inset: 0;
-    background: linear-gradient(180deg, rgba(244,248,252,0) 0%, rgba(244,248,252,.5) 55%, rgba(255,255,255,.94) 100%);
-  }
-  .photo-mark img {
-    position: absolute; left: -10px; bottom: -10px;
-    height: 130px; width: auto; max-width: none;
-    border-radius: 10px 0 0 0;
-    box-shadow: 0 4px 18px rgba(18, 42, 82, .18);
-    object-fit: cover; object-position: center top;
-  }
+  /* ---------- Фото как фон: аккуратное вписывание (без отдельного блока) ---------- */
+  .photo-mark { display: none; }
 
   /* ---------- Верхняя панель ---------- */
   .topbar {
