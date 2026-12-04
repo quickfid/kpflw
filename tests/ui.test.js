@@ -51,6 +51,54 @@ async function boot(storage) {
   return { win, doc, $, $$, setVal, click, radio, check, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured };
 }
 
+/* заполнить demo-данные тем же способом, как пользователь:
+   реквизиты через поля + таблица через вставку (parsePasted) */
+function fillDemo(a) {
+  const last = parseInt((a.storage()['kp-assistant.lastNumber.v1'] || '0'), 10);
+  a.setVal('#number', String((Number.isFinite(last) ? last : 0) + 1));
+  a.setVal('#buyer', 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1');
+  a.setVal('#delivery-cost', '5 000,00');
+  a.setVal('#delivery-where', 'г. Москва, ул. Ленина, д. 1');
+  a.setVal('#delivery-term', '10 рабочих дней с момента оплаты');
+  a.radio('delivery-included', 'yes');
+  a.setVal('#payment-percent', '50');
+  a.setVal('#payment-term', 'в течение 3 рабочих дней с даты выставления счёта');
+  a.setVal('#payment-rest', 'по факту поставки в течение 5 рабочих дней');
+  a.setVal('#payment-type', 'partial', 'change');
+  const invoices = [
+    { sup: 'ООО "Компания "Приоритет"', rows: [
+      'Воздуховод прямоугольный 500x300\t10\tм²\t1 450,00',
+      'Клапан обратный КО 500x300\t2\tшт.\t3 200,00',
+      'Решётка вентиляционная 300x150\t8\tшт.\t450,00',
+    ] },
+    { sup: 'ООО «ВентКомплект»', rows: [
+      'Воздуховод круглый Ø315 L=1000\t12\tшт.\t980,00',
+      'Отвод круглый Ø315 90°\t6\tшт.\t620,00',
+      'Переход круглый Ø315/Ø250\t4\tшт.\t540,00',
+      'Тройник круглый Ø315\t2\tшт.\t890,00',
+    ] },
+    { sup: 'ООО «ТеплоИзол»', rows: [
+      'Изоляция трубная K-FLEX ST 28x13\t20\tм\t85,00',
+      'Изоляция рулонная K-FLEX AIR 10 мм\t15\tм²\t640,00',
+      'Шумоглушитель ГТК 315\t1\tшт.\t7 800,00',
+      'Дроссель-клапан Ø315\t3\tшт.\t1 150,00',
+      'Диффузор круглый Ø200\t6\tшт.\t780,00',
+    ] },
+  ];
+  invoices.forEach((inv, i) => {
+    if (i > 0) a.click('#invoices [data-act="inv-add"]');
+    const invEl = a.$$('.invoice')[i];
+    const sup = invEl.querySelector('[data-f="supplier"]');
+    sup.value = inv.sup;
+    sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    const nameInput = invEl.querySelector('[data-f="name"]');
+    const ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: (t) => inv.rows.join('\n') };
+    nameInput.dispatchEvent(ev);
+  });
+}
+
+
 let n = 0;
 const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name); };
 
@@ -95,7 +143,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
 
   await t('example: full document + checks', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     assert.strictEqual(a.val('#number'), '1');
     a.click('#btn-settings');
     a.check('#rule-threshold-enabled', true);
@@ -159,7 +207,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
 
   await t('numbering: next KP gets 1001, survives reload', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     assert.strictEqual(a.val('#number'), '1');
     assert.strictEqual(a.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1');
@@ -181,7 +229,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.strictEqual(d.val('#number'), '1043');
     // счётчик не уменьшается, если ввели номер вручную меньше
     const e = await boot({ 'kp-assistant.lastNumber.v1': '1010' });
-    e.click('#btn-example');
+    fillDemo(e);
     e.setVal('#number', '1005');
     e.click('#btn-generate');
     assert.strictEqual(e.win.localStorage.getItem('kp-assistant.lastNumber.v1'), '1010');
@@ -191,7 +239,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
 
   await t('stale: edits after generation are flagged; print recalculates', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     assert.ok(a.hidden('#stale'));
     a.setVal('#buyer', 'ООО «Другая»');
@@ -322,7 +370,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
       }),
     };
     const a = await boot(storage);
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     const rows = a.$$('#doc .items tbody tr');
     assert.strictEqual(rows.length, 12);
@@ -339,7 +387,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
 
   await t('printable document: rendered in #doc', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     assert.ok(a.text('#doc .doc-title').includes('Коммерческое предложение № 1'), a.text('#doc .doc-title'));
     assert.ok(a.text('#doc [data-total]'), 'total present');
@@ -424,7 +472,7 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     assert.ok(a.hidden('#resp-overlay'), 'modal closed');
     assert.strictEqual(JSON.parse(a.storage()['kp-assistant.responsible.v1']), 'Иванов');
     // фамилия подставляется в подпись менеджера вместо дефолтного значения
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     assert.ok(a.text('#doc .signs').includes('Менеджер Иванов'), a.text('#doc .signs'));
     assert.ok(!a.text('#doc .signs').includes('Пономарев'), 'default manager replaced');

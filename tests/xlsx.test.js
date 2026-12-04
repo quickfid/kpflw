@@ -15,7 +15,7 @@ const src = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
 const start = src.indexOf('function readZip');
 const end = src.lastIndexOf('ipcMain.handle');
 const code = src.slice(start, end);
-const { readXlsx, parseSheet, parseSharedStrings } = new Function('zlib', 'fs', 'path', code + '\nreturn { readXlsx, parseSheet, parseSharedStrings };')(zlib, fs, path);
+const { readXlsx, parseSheet, parseSharedStrings, detectFormat } = new Function('zlib', 'fs', 'path', code + '\nreturn { readXlsx, parseSheet, parseSharedStrings, detectFormat };')(zlib, fs, path);
 
 /* ---- генератор zip/xlsx (то же, что Excel записывает) ---- */
 function crc32(buf) {
@@ -161,6 +161,33 @@ t('xlsx: все листы читаются (позиции на втором л
   assert.strictEqual(rows[0][0], 'Воздуховод круглый Ø315');
   assert.strictEqual(rows[1][0], 'Воздуховод круглый Ø315');
   assert.strictEqual(rows[1][1], '12', 'число со второго листа');
+});
+
+t('xlsx: пустые строки не попадают в выгрузку', () => {
+  // пустые строки (все ячейки пустые) между данными — должны быть отброшены,
+  // иначе они плодят пустые строки при загрузке таблицы
+  const sheetXml = '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+    '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>10</v></c><c r="C1"><v>1450</v></c></row>' +
+    '<row r="2"/>' +
+    '<row r="3"><c r="A3"/><c r="B3"/><c r="C3"/></row>' +
+    '<row r="4"><c r="A4" t="s"><v>1</v></c><c r="B4"><v>2</v></c><c r="C4"><v>3200</v></c></row>' +
+    '</sheetData></worksheet>';
+  fs.writeFileSync(TMP + '/test-g.xlsx', makeXlsx(sheetXml, ['Воздуховод прямоугольный 500x300', 'Клапан обратный КО 500x300']));
+  const rows = readXlsx(TMP + '/test-g.xlsx');
+  assert.strictEqual(rows.length, 2, 'пустые строки отброшены: ' + JSON.stringify(rows));
+  assert.deepStrictEqual(rows[0], ['Воздуховод прямоугольный 500x300', '10', '1450']);
+  assert.deepStrictEqual(rows[1], ['Клапан обратный КО 500x300', '2', '3200']);
+});
+
+t('detectFormat: xlsx (zip) и старый .xls (OLE2) определяются по сигнатуре', () => {
+  // xlsx — ZIP-сигнатура PK
+  const zipBuf = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00]);
+  assert.strictEqual(detectFormat(zipBuf), 'zip');
+  // старый .xls — OLE2 Compound File (D0 CF 11 E0)
+  const ole2 = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  assert.strictEqual(detectFormat(ole2), 'ole2');
+  // csv / неизвестное
+  assert.strictEqual(detectFormat(Buffer.from('name,qty\npipe,10')), 'unknown');
 });
 
 console.log('\nALL XLSX PARSER TESTS PASSED (' + n + ')');

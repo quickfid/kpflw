@@ -1525,37 +1525,6 @@
     renderInvoices(); touch();
     focusField(state.invoices[0].id, null, 'supplier');
   }
-  function fillExample() {
-    const row = (name, qty, unit, price) => ({ id: uid(), name, qty, unit, price, category: '' });
-    state = defaultState();
-    state.buyer = 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1';
-    state.delivery = { included: 'yes', cost: '5 000,00', where: 'г. Москва, ул. Ленина, д. 1', term: '10 рабочих дней с момента оплаты', asLine: false };
-    state.payment = { type: 'partial', percent: '50', term: 'в течение 3 рабочих дней с даты выставления счёта', rest: 'по факту поставки в течение 5 рабочих дней' };
-    state.invoices = [
-      { id: uid(), supplier: DEFAULT_SUPPLIER.name, rows: [
-        row('Воздуховод прямоугольный 500x300', '10', 'м²', '1 450,00'),
-        row('Клапан обратный КО 500x300', '2', 'шт.', '3 200,00'),
-        row('Решётка вентиляционная 300x150', '8', 'шт.', '450,00'),
-      ] },
-      { id: uid(), supplier: 'ООО «ВентКомплект»', rows: [
-        row('Воздуховод круглый Ø315 L=1000', '12', 'шт.', '980,00'),
-        row('Отвод круглый Ø315 90°', '6', 'шт.', '620,00'),
-        row('Переход круглый Ø315/Ø250', '4', 'шт.', '540,00'),
-        row('Тройник круглый Ø315', '2', 'шт.', '890,00'),
-      ] },
-      { id: uid(), supplier: 'ООО «ТеплоИзол»', rows: [
-        row('Изоляция трубная K-FLEX ST 28x13', '20', 'м', '85,00'),
-        row('Изоляция рулонная K-FLEX AIR 10 мм', '15', 'м²', '640,00'),
-        row('Шумоглушитель ГТК 315', '1', 'шт.', '7 800,00'),
-        row('Дроссель-клапан Ø315', '3', 'шт.', '1 150,00'),
-        row('Диффузор круглый Ø200', '6', 'шт.', '780,00'),
-      ] },
-    ];
-    resetView();
-    renderInvoices();
-    updateLive();
-    toast('Пример заполнен — нажмите «Сформировать КП»');
-  }
 
   /* ---------- Ответственный (фамилия при запуске) ---------- */
   function getResponsible() { return String(lsGet(LS.responsible, '') || '').trim(); }
@@ -1597,7 +1566,6 @@
     });
   }
   $('#btn-clear').addEventListener('click', clearInvoices);
-  $('#btn-example').addEventListener('click', fillExample);
   $('#btn-new').addEventListener('click', newKp);
   $('#btn-next').addEventListener('click', newKp);
   $('#btn-print').addEventListener('click', () => {
