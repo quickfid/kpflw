@@ -1039,16 +1039,29 @@ function readXlsx(filePath) {
   const allRows = [];
   for (const name of sheetNames) {
     const sheetRows = parseSheet(zip.get(name).toString('utf8'), shared);
-    for (const r of sheetRows) if (r && r.length) allRows.push(r);
+    for (const r of sheetRows) {
+      // пустые строки (все ячейки пустые) не идут в выход —
+      // иначе они плодят пустые строки при загрузке таблицы
+      if (!r || !r.length) continue;
+      const has = r.some(c => c != null && String(c).trim() !== '');
+      if (has) allRows.push(r);
+    }
   }
   return allRows;
+}
+
+/* авто-определение формата по сигнатуре: ZIP (xlsx) или OLE2 (старый .xls) */
+function detectFormat(buf) {
+  if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b) return 'zip';
+  if (buf.length >= 8 && buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) return 'ole2';
+  return 'unknown';
 }
 
 /* ---------- Загрузка файла (PDF / Excel / CSV) ---------- */
 ipcMain.handle('pick-file', async (e, kind) => {
   const isExcel = kind === 'excel';
   const filters = isExcel
-    ? [{ name: 'Excel и CSV', extensions: ['xlsx', 'csv'] }, { name: 'Любой файл', extensions: ['*'] }]
+    ? [{ name: 'Excel и CSV', extensions: ['xlsx', 'xls', 'csv'] }, { name: 'Любой файл', extensions: ['*'] }]
     : [{ name: 'PDF', extensions: ['pdf'] }, { name: 'Любой файл', extensions: ['*'] }];
   const { canceled, filePaths } = await dialog.showOpenDialog({
     title: isExcel ? 'Загрузить КП из Excel' : 'Загрузить счёт из PDF',
@@ -1063,9 +1076,18 @@ ipcMain.handle('pick-file', async (e, kind) => {
       if (ext === '.csv') {
         return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };
       }
-      if (ext === '.xlsx') {
-        const rows = readXlsx(filePath);
-        return { canceled: false, filePath, kind: 'xlsx', rows };
+      if (ext === '.xlsx' || ext === '.xls' || ext === '') {
+        const buf = fs.readFileSync(filePath);
+        const fmt = detectFormat(buf);
+        if (fmt === 'zip') {
+          const rows = readXlsx(filePath);
+          return { canceled: false, filePath, kind: 'xlsx', rows };
+        }
+        if (fmt === 'ole2') {
+          const err = new Error('Файл в старом формате .xls (Excel 97–2003) не поддерживается. Откройте его в Excel/LibreOffice и сохраните как .xlsx.');
+          err.isOldXls = true;
+          throw err;
+        }
       }
       // неизвестный расширение — попробуем как csv
       return { canceled: false, filePath, kind: 'csv', text: fs.readFileSync(filePath, 'utf8') };

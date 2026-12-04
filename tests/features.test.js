@@ -53,6 +53,53 @@ async function boot(storage) {
   return { win, doc, $, $$, setVal, click, radio, check, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured, getOpened: () => win.__opened };
 }
 
+/* заполнить demo-данные через вставку таблицы (как пользователь выгружает) */
+function fillDemo(a) {
+  const last = parseInt((a.storage()['kp-assistant.lastNumber.v1'] || '0'), 10);
+  a.setVal('#number', String((Number.isFinite(last) ? last : 0) + 1));
+  a.setVal('#buyer', 'ООО «Ромашка», ИНН 7700000000, КПП 770001001, г. Москва, ул. Ленина, д. 1');
+  a.setVal('#delivery-cost', '5 000,00');
+  a.setVal('#delivery-where', 'г. Москва, ул. Ленина, д. 1');
+  a.setVal('#delivery-term', '10 рабочих дней с момента оплаты');
+  a.radio('delivery-included', 'yes');
+  a.setVal('#payment-percent', '50');
+  a.setVal('#payment-term', 'в течение 3 рабочих дней с даты выставления счёта');
+  a.setVal('#payment-rest', 'по факту поставки в течение 5 рабочих дней');
+  a.setVal('#payment-type', 'partial', 'change');
+  const invoices = [
+    { sup: 'ООО "Компания "Приоритет"', rows: [
+      'Воздуховод прямоугольный 500x300\t10\tм²\t1 450,00',
+      'Клапан обратный КО 500x300\t2\tшт.\t3 200,00',
+      'Решётка вентиляционная 300x150\t8\tшт.\t450,00',
+    ] },
+    { sup: 'ООО «ВентКомплект»', rows: [
+      'Воздуховод круглый Ø315 L=1000\t12\tшт.\t980,00',
+      'Отвод круглый Ø315 90°\t6\tшт.\t620,00',
+      'Переход круглый Ø315/Ø250\t4\tшт.\t540,00',
+      'Тройник круглый Ø315\t2\tшт.\t890,00',
+    ] },
+    { sup: 'ООО «ТеплоИзол»', rows: [
+      'Изоляция трубная K-FLEX ST 28x13\t20\tм\t85,00',
+      'Изоляция рулонная K-FLEX AIR 10 мм\t15\tм²\t640,00',
+      'Шумоглушитель ГТК 315\t1\tшт.\t7 800,00',
+      'Дроссель-клапан Ø315\t3\tшт.\t1 150,00',
+      'Диффузор круглый Ø200\t6\tшт.\t780,00',
+    ] },
+  ];
+  invoices.forEach((inv, i) => {
+    if (i > 0) a.click('#invoices [data-act="inv-add"]');
+    const invEl = a.$$('.invoice')[i];
+    const sup = invEl.querySelector('[data-f="supplier"]');
+    sup.value = inv.sup;
+    sup.dispatchEvent(new a.win.Event('input', { bubbles: true }));
+    const nameInput = invEl.querySelector('[data-f="name"]');
+    const ev = new a.win.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { getData: (t) => inv.rows.join('\n') };
+    nameInput.dispatchEvent(ev);
+  });
+}
+
+
 let n = 0;
 const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name); };
 const NB = ' ';
@@ -72,7 +119,7 @@ const parseCsvLine = line => {
 (async () => {
   await t('settings: custom markup / threshold / VAT are applied and survive reload', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-settings');
     assert.ok(!a.hidden('#settings-overlay'));
     assert.strictEqual(a.val('#rule-markup'), '15');
@@ -102,7 +149,7 @@ const parseCsvLine = line => {
     assert.strictEqual(b.val('#rule-markup'), '10');
     assert.strictEqual(b.val('#rule-vat'), '20');
     b.click('#settings-cancel');
-    b.click('#btn-example');
+    fillDemo(b);
     b.click('#btn-generate');
     assert.ok(b.text('#checks').includes('пересчитали по порогу с 25%'), b.text('#checks'));
     // «По умолчанию» возвращает 15/20/150 000/22
@@ -126,7 +173,7 @@ const parseCsvLine = line => {
     a.setVal('#rule-vat', '500');
     a.check('#rule-threshold-enabled', true);
     a.click('#settings-ok');
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     const chk = a.text('#checks');
     assert.strictEqual(a.$$('#checks .check-line.bad').length, 0, chk);
@@ -275,7 +322,7 @@ const parseCsvLine = line => {
   await t('registry: generated KP is recorded, searchable, reopenable and deletable', async () => {
     const a = await boot();
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (0)');
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-settings');
     a.check('#rule-threshold-enabled', true);
     a.click('#settings-ok');
@@ -293,7 +340,7 @@ const parseCsvLine = line => {
     assert.ok(reg[0].snapshot);
 
     // второе КП
-    a.click('#btn-example');
+    fillDemo(a);
     assert.strictEqual(a.val('#number'), '2');
     a.setVal('#buyer', 'ООО «Василёк»');
     a.click('#btn-generate');
@@ -369,7 +416,7 @@ const parseCsvLine = line => {
 
   await t('CSV: registry export', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-settings');
     a.check('#rule-threshold-enabled', true);
     a.click('#settings-ok');
@@ -395,7 +442,7 @@ const parseCsvLine = line => {
 
   await t('CSV: stale document is recalculated before export', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-generate');
     a.setVal('#buyer', 'ООО «Новый покупатель»');
     assert.ok(!a.hidden('#stale'));
@@ -428,7 +475,7 @@ const parseCsvLine = line => {
 
   await t('live summary: shows count, total and VAT while editing (no generate needed)', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     // пример добавляет счёт с позициями — живой блок должен появиться
     assert.ok(!a.hidden('#sec-live'), 'sec-live visible after example');
     assert.ok(/^\d+$/.test(a.text('#live-count')), a.text('#live-count'));
@@ -442,7 +489,7 @@ const parseCsvLine = line => {
 
   await t('excel: load positions from an .xlsx file into an invoice', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     // добавим пустой счёт, чтобы загрузить в него
     const before = a.$$('#invoices [data-act="inv-excel"]');
     assert.ok(before.length >= 1, 'inv-excel button present');
@@ -464,7 +511,7 @@ const parseCsvLine = line => {
 
   await t('excel: canceled file dialog adds nothing', async () => {
     const a = await boot();
-    a.click('#btn-example');
+    fillDemo(a);
     const countBefore = a.$$('#invoices input[data-f="name"]').filter(el => el.value).length;
     a.win.kp = { pickFile: async () => ({ canceled: true }) };
     a.click('.invoice [data-act="inv-excel"]');
@@ -501,7 +548,7 @@ const parseCsvLine = line => {
   await t('cross-invoice: same position+qty in another invoice warns and takes from one', async () => {
     const a = await boot();
     // заполним обязательные поля через «Пример», затем очистим счёта
-    a.click('#btn-example');
+    fillDemo(a);
     a.click('#btn-clear');
     // два счёта с одинаковой позицией: наименование, кол-во 5, цена 1000
     a.click('.invoice [data-act="inv-pdf"]');
