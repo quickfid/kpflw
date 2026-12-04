@@ -590,6 +590,24 @@ function buildXlsx(sheets) {
   const arr = (Array.isArray(sheets) ? sheets : [sheets]).filter(sh => sh && Array.isArray(sh.rows));
   const parts = [];
   const n = arr.length;
+  /* стили: 0 — обычное, 1 — заголовок таблицы, 2 — итог, 3 — заголовок документа,
+     4 — деньги (справа), 5 — подпись, 6 — реквизит (обычное с рамкой) */
+  const STYLES = [
+    { font: 0, fill: 0, border: 0, numFmt: 0, align: 'l' },
+    { font: 1, fill: 2, border: 1, numFmt: 0, align: "c" }, // header
+    { font: 2, fill: 0, border: 1, numFmt: 0, align: 'l' }, // total
+    { font: 3, fill: 0, border: 0, numFmt: 0, align: 'c' }, // title
+    { font: 0, fill: 0, border: 1, numFmt: 4, align: 'r' }, // money
+    { font: 0, fill: 0, border: 0, numFmt: 0, align: 'l' }, // signature
+    { font: 0, fill: 0, border: 1, numFmt: 0, align: 'l' }, // cell border
+  ];
+  // нормализовать ячейку: строка/число/{v,s,m}
+  function cellVal(c) {
+    if (c == null) return { v: '', s: 0, m: 0 };
+    if (typeof c === 'object') return { v: c.v, s: (c.s != null ? c.s : 0), m: (c.m || 0) };
+    return { v: c, s: 0, m: 0 };
+  }
+
   // [Content_Types].xml
   let ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -607,7 +625,7 @@ function buildXlsx(sheets) {
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
     '</Relationships>']);
-  // workbook.xml — все листы с именами (рестрикт 31 знак, уникальность)
+  // workbook.xml
   const sheetNames = arr.map((sh, i) => {
     const raw = String(sh.name || 'Лист' + (i + 1)).replace(/[\\/*?\[\]:]/g, ' ').slice(0, 31) || 'Лист' + (i + 1);
     return { name: raw, id: i + 1 };
@@ -627,48 +645,69 @@ function buildXlsx(sheets) {
   rels += '</Relationships>';
   parts.push(['xl/_rels/workbook.xml.rels', rels]);
 
-  // styles.xml: 0 — без стиля, 1 — заголовок (жирный), 2 — итог (жирный)
+  // styles.xml — 7 стилей, 3 шрифта, 2 заливки, 2 границы, числовые форматы
+  // numFmt: 4 = #,##0.00 (деньги)
   parts.push(['xl/styles.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>' +
+    '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>' +
+    '<fonts count="4">' +
+    '<font><sz val="11"/><name val="Calibri"/></font>' +
     '<font><b/><sz val="11"/><name val="Calibri"/></font>' +
-    '<font><b/><sz val="12"/><name val="Calibri"/></font></fonts>' +
-    '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>' +
-    '<borders count="1"><border/></borders>' +
+    '<font><b/><sz val="12"/><name val="Calibri"/></font>' +
+    '<font><b/><sz val="14"/><name val="Calibri"/></font>' +
+    '</fonts>' +
+    '<fills count="3">' +
+    '<fill><patternFill patternType="none"/></fill>' +
+    '<fill><patternFill patternType="gray125"/></fill>' +
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFE6E6E6"/><bgColor indexed="64"/></patternFill></fill>' +
+    '</fills>' +
+    '<borders count="2">' +
+    '<border><left/><right/><top/><bottom/><diagonal/></border>' +
+    '<border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right>' +
+    '<top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>' +
+    '</borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="3">' +
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
-    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
-    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<cellXfs count="' + STYLES.length + '">' +
+    STYLES.map(st => {
+      const align = st.align === 'c' ? 'center' : (st.align === 'r' ? 'right' : 'left');
+      return '<xf numFmtId="' + st.numFmt + '" fontId="' + st.font + '" fillId="' + st.fill + '" borderId="' + st.border + '" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="' + align + '" vertical="center" wrapText="1"/></xf>';
+    }).join('') +
     '</cellXfs></styleSheet>']);
-
-  const isTotal = (row) => row.length > 0 && /^(Итого|В том числе|Всего)/.test(String(row[0]));
 
   for (let si = 0; si < n; si++) {
     const sheet = arr[si];
+    const merges = [];
     const rowsXml = sheet.rows.map((row, ri) => {
-      const header = row.length > 0 && String(row[0]).trim() === '№';
-      const total = isTotal(row);
-      const cells = row.map((val, ci) => {
+      const cells = [];
+      let ci = 0;
+      for (const raw of row) {
+        const c = cellVal(raw);
+        const span = c.m > 1 ? ' span="' + c.m + '"' : '';
         const ref = colRef(ci) + (ri + 1);
-        let style = '';
-        if (header || total) style = ' s="' + (total ? '2' : '1') + '"';
-        if (val == null || val === '') return '<c r="' + ref + '"' + style + '/>';
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          return '<c r="' + ref + '"' + style + '><v>' + val + '</v></c>';
+        if (c.m > 1) merges.push('<mergeCell ref="' + ref + ':' + colRef(ci + c.m - 1) + (ri + 1) + '"/>');
+        let style = c.s ? ' s="' + c.s + '"' : '';
+        if (c.v == null || c.v === '') { cells.push('<c r="' + ref + '"' + style + span + '/>'); }
+        else if (typeof c.v === 'number' && Number.isFinite(c.v)) {
+          cells.push('<c r="' + ref + '"' + style + span + '><v>' + c.v + '</v></c>');
+        } else {
+          cells.push('<c r="' + ref + '"' + style + span + ' t="inlineStr"><is><t xml:space="preserve">' + escXml(String(c.v)) + '</t></is></c>');
         }
-        return '<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + escXml(String(val)) + '</t></is></c>';
-      }).join('');
-      return '<row r="' + (ri + 1) + '"' + ((header || total) ? ' ht="20" customHeight="1"' : '') + '>' + cells + '</row>';
+        ci += c.m || 1;
+      }
+      return '<row r="' + (ri + 1) + '">' + cells.join('') + '</row>';
     }).join('');
-    const widths = sheet.rows.reduce((m, r) => r.forEach((v, i) => { const len = String(v == null ? '' : v).length; if (len > (m[i] || 0)) m[i] = len; return m; }), []);
-    const colsXml = widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + Math.min(42, Math.max(10, w + 3)) + '" customWidth="1"/>').join('');
+    // ширина колонок по максимальной длине
+    const colMax = [];
+    sheet.rows.forEach(r => { let ci = 0; for (const raw of r) { const c = cellVal(raw); const len = String(c.v == null ? '' : c.v).length; if (len > (colMax[ci] || 0)) colMax[ci] = len; ci += c.m || 1; } });
+    const colsXml = colMax.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + Math.min(46, Math.max(10, (w || 10) + 3)) + '" customWidth="1"/>').join('');
     parts.push(['xl/worksheets/sheet' + (si + 1) + '.xml',
       '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
       '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
       '<cols>' + colsXml + '</cols>' +
-      '<sheetData>' + rowsXml + '</sheetData></worksheet>']);
+      '<sheetData>' + rowsXml + '</sheetData>' +
+      (merges.length ? '<mergeCells count="' + merges.length + '">' + merges.join('') + '</mergeCells>' : '') +
+      '</worksheet>']);
   }
 
   return zipStore(parts.map(p => [p[0], Buffer.from(p[1], 'utf8')]));
