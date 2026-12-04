@@ -522,9 +522,9 @@
   function exportRegistryCsv() {
     download('Реестр-КП.csv', toCsv([REG_HEADERS].concat(loadRegistry().map(regRowValues))), 'text/csv;charset=utf-8');
   }
-  /* Экспорт в Excel (.xlsx): две листа — «КП» (итоговая таблица) и «Позиции».
-     В приложении вызывает нативное сохранение через основной процесс;
-     в браузере отключается. */
+  /* Экспорт в Excel (.xlsx): лист «КП» — полноценный документ (как на экране),
+     лист «Позиции» — расширенная таблица. В приложении вызывает нативное
+     сохранение через основной процесс; в браузере отключается. */
   function exportExcel() {
     if (!generated) return;
     if (stale && !generate(true)) return;
@@ -533,25 +533,80 @@
       return;
     }
     const res = generated.res;
-    // лист «КП» — как на печатной форме: №, наименование, кол-во, ед., цена, сумма + итоговые строки
-    const docRows = [
-      ['Коммерческое предложение № ' + state.number + ' от ' + isoToRu(state.date)],
-      [],
-      ['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС'],
-    ];
-    res.items.forEach(it => docRows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents)]));
-    docRows.push([]);
-    docRows.push(['Итого с НДС', '', '', '', '', plainMoney(res.totalCents)]);
-    docRows.push(['В том числе НДС (' + rate(res.rules.vat) + '%)', '', '', '', '', plainMoney(res.vatCents)]);
-    docRows.push(['Всего наименований', res.count, '', '', '', '']);
+    const s = state.supplier;
+    const dateRu = isoToRu(state.date);
+    const supParts = [s.name, s.inn ? 'ИНН ' + s.inn : '', s.kpp ? 'КПП ' + s.kpp : '', s.address, s.phone ? 'тел.: ' + s.phone : '']
+      .map(x => (x || '').trim()).filter(Boolean);
+    const buyer = state.buyer.trim();
 
-    // лист «Позиции» — расширенная таблица
-    const posRows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена с НДС', 'Сумма с НДС', 'Поставщик', 'Категория']];
-    res.items.forEach(it => posRows.push([it.no, it.name, fmtQty(it.qty), it.unit, plainMoney(it.priceCents), plainMoney(it.sumCents),
-      it.origin === 'delivery' ? 'Доставка' : it.supplier, it.category || '']));
+    // ---- лист «КП»: документ в виде ячеек со стилями ----
+    const T = 3, H = 1, M = 4, TOT = 2, B = 6, NORM = 0, SIG = 5;
+    const rows = [];
+    // заголовок (объединяем по 6 колонкам)
+    rows.push([{ v: 'Коммерческое предложение № ' + state.number.trim() + ' от ' + dateRu, s: T, m: 6 }]);
+    rows.push([]);
+    // банковские реквизиты — если заполнены
+    if (s.bank || s.bik || s.ks || s.rs) {
+      rows.push([{ v: 'Банк получателя', s: B, m: 6 }]);
+      rows.push([{ v: s.bank, s: B }, { v: 'БИК', s: B }, { v: s.bik, s: B }]);
+      rows.push([{ v: '', s: B }, { v: 'Сч. №', s: B }, { v: s.ks, s: B }]);
+      rows.push([{ v: 'Получатель', s: B }, { v: 'р/с', s: B }, { v: s.rs, s: B }]);
+      rows.push([{ v: s.name + (s.inn ? '  |  ИНН ' + s.inn : '') + (s.kpp ? '  |  КПП ' + s.kpp : ''), s: B, m: 6 }]);
+      rows.push([]);
+    }
+    // стороны
+    if (supParts.length || buyer) {
+      const partyRows = [];
+      if (supParts.length) partyRows.push([{ v: 'Поставщик: ' + supParts.join(', '), s: NORM, m: 6 }]);
+      if (buyer) partyRows.push([{ v: 'Покупатель: ' + buyer.replace(/\n/g, ', '), s: NORM, m: 6 }]);
+      rows.push(...partyRows);
+      rows.push([]);
+    }
+    // таблица позиций
+    rows.push([{ v: '№', s: H }, { v: 'Наименование', s: H }, { v: 'Кол-во', s: H }, { v: 'Ед.', s: H }, { v: 'Цена с НДС', s: H }, { v: 'Сумма с НДС', s: H }]);
+    res.items.forEach(it => {
+      rows.push([
+        { v: it.no, s: B },
+        { v: it.name, s: B },
+        { v: fmtQty(it.qty), s: B },
+        { v: it.unit, s: B },
+        { v: plainMoney(it.priceCents), s: M },
+        { v: plainMoney(it.sumCents), s: M },
+      ]);
+    });
+    rows.push([]);
+    // условия
+    const condParts = [];
+    const delText = deliveryText(state.delivery);
+    if (delText) condParts.push('Доставка: ' + delText);
+    if (state.delivery.term.trim()) condParts.push('Срок поставки: ' + state.delivery.term.trim());
+    const payText = paymentText(state.payment);
+    if (payText) condParts.push('Оплата: ' + payText);
+    if (condParts.length) {
+      rows.push([{ v: 'Условия поставки и оплаты', s: H, m: 6 }]);
+      condParts.forEach(c => rows.push([{ v: c, s: NORM, m: 6 }]));
+      rows.push([]);
+    }
+    // итоги
+    rows.push([{ v: 'Итого с НДС:', s: TOT }, { v: '', s: TOT, m: 4 }, { v: plainMoney(res.totalCents), s: M }]);
+    rows.push([{ v: 'В том числе НДС (' + rate(res.rules.vat) + '%):', s: TOT }, { v: '', s: TOT, m: 4 }, { v: plainMoney(res.vatCents), s: M }]);
+    rows.push([]);
+    rows.push([{ v: 'Сумма прописью: ' + res.words.text, s: NORM, m: 6 }]);
+    rows.push([{ v: 'Всего наименований ' + res.count + ', на сумму ' + fmtCents(res.totalCents) + ' руб.', s: NORM, m: 6 }]);
+    rows.push([]);
+    // подписи
+    rows.push([{ v: 'Руководитель', s: SIG }, { v: state.signers.director, s: SIG }, { v: 'Бухгалтер', s: SIG }, { v: state.signers.accountant, s: SIG }, { v: 'Менеджер', s: SIG }, { v: state.signers.manager, s: SIG }]);
+
+    // ---- лист «Позиции» ----
+    const posRows = [[{ v: '№', s: H }, { v: 'Наименование', s: H }, { v: 'Кол-во', s: H }, { v: 'Ед.', s: H }, { v: 'Цена с НДС', s: H }, { v: 'Сумма с НДС', s: H }, { v: 'Поставщик', s: H }, { v: 'Категория', s: H }]];
+    res.items.forEach(it => posRows.push([
+      { v: it.no, s: B }, { v: it.name, s: B }, { v: fmtQty(it.qty), s: B }, { v: it.unit, s: B },
+      { v: plainMoney(it.priceCents), s: M }, { v: plainMoney(it.sumCents), s: M },
+      { v: it.origin === 'delivery' ? 'Доставка' : it.supplier, s: B }, { v: it.category || '', s: B },
+    ]));
 
     window.kp.exportXlsx('КП-' + state.number + '_' + isoToRu(state.date).replace(/\./g, '-') + '.xlsx',
-      [{ name: 'КП', rows: docRows }, { name: 'Позиции', rows: posRows }]);
+      [{ name: 'КП', rows }, { name: 'Позиции', rows: posRows }]);
   }
 
   /* ---------- Разбор счёта из PDF (текст, без ИИ) ---------- */
@@ -1487,7 +1542,7 @@
       '.toolbar button { font: bold 14px Arial, sans-serif; padding: 9px 18px; border: 0; border-radius: 8px; background: #2257d4; color: #fff; cursor: pointer; }\n' +
       '@media print { .toolbar { display: none !important; } body { background: #fff; } }\n' +
       '</style>\n</head>\n<body>\n<div class="toolbar"><button onclick="window.print()">Печать / Сохранить в PDF</button></div>\n' +
-      $('#doc').innerHTML + '\n</body>\n</html>';
+      '<div class="page">' + $('#doc').innerHTML + '</div>\n</body>\n</html>';
   }
   /* Сохранение КП в PDF без диалога печати: документ печатается в основной
      процесс и сохраняется в файл (имя предлагается, можно поменять). */
