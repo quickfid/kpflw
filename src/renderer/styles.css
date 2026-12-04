@@ -22,20 +22,7 @@
   body {
     font: 14px/1.45 Arial, Helvetica, sans-serif;
     color: var(--ink);
-    /* Фото человека растянуто как фон приложения, с градиентным наложением
-       для читаемости: верх светлее, низ плавно уходит в синий оттенок */
-    background-color: var(--bg);
-    background-image:
-      linear-gradient(180deg,
-        rgba(234, 239, 247, .92) 0%,
-        rgba(234, 239, 247, .62) 34%,
-        rgba(34, 87, 212, .22) 68%,
-        rgba(18, 42, 82, .34) 100%),
-      url('../../assets/photo.jpg');
-    background-size: cover;
-    background-position: center 26%;
-    background-repeat: no-repeat;
-    background-attachment: fixed;
+    background: var(--bg);
   }
   button, input, select, textarea { font: inherit; color: inherit; }
 
@@ -44,8 +31,39 @@
     font-family: Georgia, "Times New Roman", serif;
   }
 
-  /* ---------- Фото как фон: аккуратное вписывание (без отдельного блока) ---------- */
-  .photo-mark { display: none; }
+  /* ---------- Фото человека: левый нижний угол, полностью виден, размытие + переход в белый ---------- */
+  .photo-mark {
+    position: fixed; left: 0; bottom: 0; z-index: 0;
+    height: 82vh; width: 82vh; max-width: 560px; max-height: 560px;
+    overflow: hidden; pointer-events: none;
+  }
+  .photo-mark img {
+    position: absolute; left: 0; bottom: 0;
+    width: 100%; height: 100%;
+    object-fit: contain; object-position: center bottom;
+    filter: blur(1.5px) saturate(1.05);
+  }
+  /* Маска: человек (левый низ) — ясно виден; по диагонали к правому верху
+     размытие усиливается и плавно переходит в белый фон */
+  .photo-mark::before {
+    content: ''; position: absolute; inset: 0;
+    background:
+      linear-gradient(115deg,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, 0) 26%,
+        rgba(255, 255, 255, .55) 58%,
+        rgba(255, 255, 255, .92) 80%,
+        rgba(255, 255, 255, 1) 100%),
+      linear-gradient(to top,
+        rgba(255, 255, 255, 0) 0%,
+        rgba(255, 255, 255, .5) 55%,
+        rgba(255, 255, 255, 1) 100%);
+  }
+  /* Лёгкое размытие у правого/верхнего края, чтобы переход в белый был мягким */
+  .photo-mark::after {
+    content: ''; position: absolute; inset: 0;
+    box-shadow: inset 0 0 60px 20px rgba(255, 255, 255, .55);
+  }
 
   /* ---------- Верхняя панель ---------- */
   .topbar {
