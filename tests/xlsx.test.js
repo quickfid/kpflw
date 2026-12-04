@@ -190,4 +190,40 @@ t('detectFormat: xlsx (zip) и старый .xls (OLE2) определяются
   assert.strictEqual(detectFormat(Buffer.from('name,qty\npipe,10')), 'unknown');
 });
 
+t('xlsx: ODS (content.xml) — детальная диагностика «нет листов»', () => {
+  // ODS — ZIP-контейнер, но листы в content.xml, не в xl/worksheets/sheetN.xml
+  const ods = makeZip([
+    ['content.xml', '<?xml version="1.0"?><office:document-content/>'],
+    ['META-INF/manifest.xml', '<?xml version="1.0"?><manifest/>'],
+    ['styles.xml', '<?xml version="1.0"?><office:document-styles/>'],
+  ]);
+  fs.writeFileSync(TMP + '/test-ods.ods', ods);
+  let msg = '';
+  try { readXlsx(TMP + '/test-ods.ods'); } catch (e) { msg = e.message; }
+  assert.ok(msg.includes('В файле нет листов'), 'ошибка "нет листов": ' + msg);
+  assert.ok(msg.includes('ODS'), 'подсказка об ODS: ' + msg);
+  assert.ok(msg.includes('content.xml'), 'название content.xml в диагностике');
+});
+
+t('xlsx: двойной ZIP (внутри .xlsx) — детальная диагностика', () => {
+  // внешний ZIP содержит файл .xlsx — это двойной архив
+  const inner = makeZip([['xl/worksheets/sheet1.xml', '<worksheet/>']]);
+  const outer = makeZip([['data.xlsx', inner]]);
+  fs.writeFileSync(TMP + '/test-double.zip', outer);
+  let msg = '';
+  try { readXlsx(TMP + '/test-double.zip'); } catch (e) { msg = e.message; }
+  assert.ok(msg.includes('В файле нет листов'), 'ошибка "нет листов": ' + msg);
+  assert.ok(msg.includes('двойной ZIP'), 'подсказка о двойном ZIP: ' + msg);
+});
+
+t('xlsx: нестандартные worksheets — детальная диагностика', () => {
+  // worksheets с неправильным названием (worksheet1.xml вместо sheet1.xml)
+  const bad = makeZip([['xl/worksheets/worksheet1.xml', '<worksheet/>']]);
+  fs.writeFileSync(TMP + '/test-bad.xlsx', bad);
+  let msg = '';
+  try { readXlsx(TMP + '/test-bad.xlsx'); } catch (e) { msg = e.message; }
+  assert.ok(msg.includes('В файле нет листов'), 'ошибка "нет листов": ' + msg);
+  assert.ok(msg.includes('не подходят по названию'), 'подсказка о названии: ' + msg);
+});
+
 console.log('\nALL XLSX PARSER TESTS PASSED (' + n + ')');
