@@ -1073,7 +1073,28 @@ function readXlsx(filePath) {
     const nb = parseInt(/sheet(\d+)\.xml$/.exec(b)[1], 10);
     return na - nb;
   });
-  if (!sheetNames.length) throw new Error('В файле нет листов');
+  if (!sheetNames.length) {
+    // Детальная диагностика: что вообще найдено в архиве.
+    // Помогает понять, почему нет листов: ODS (content.xml), двойной ZIP,
+    // нестандартная структура папок, повреждённый архив и т.д.
+    const keys = Array.from(zip.keys());
+    const hints = [];
+    if (keys.some(k => k === 'content.xml' || k.startsWith('META-INF/'))) {
+      hints.push('Файл — не XLSX, а ODS (OpenDocument): листы лежат в content.xml. ' +
+        'Откройте в Excel/LibreOffice и сохраните как .xlsx.');
+    }
+    if (keys.some(k => /\.xlsx$/i.test(k))) {
+      hints.push('Внутри архива есть файл .xlsx — это двойной ZIP. ' +
+        'Извлеките внутренний .xlsx и загрузите его.');
+    }
+    if (keys.some(k => k.startsWith('xl/worksheets/'))) {
+      hints.push('В папке xl/worksheets есть файлы, но они не подходят по названию ' +
+        '(ожидается xl/worksheets/sheetN.xml). Файл создан не Excel.');
+    }
+    const list = keys.slice(0, 12).join(', ') || 'архив пуст';
+    const extra = hints.length ? ' ' + hints.join(' ') : '';
+    throw new Error('В файле нет листов (в архиве найдено: ' + list + ').' + extra);
+  }
   // собрать все листы в один массив строк
   const allRows = [];
   for (const name of sheetNames) {
