@@ -1057,6 +1057,324 @@ function detectFormat(buf) {
   return 'unknown';
 }
 
+
+/* ---------- Чтение старого бинарного формата .xls (BIFF8 в OLE2-контейнере) ---------- */
+/* .xls (Excel 97-2003) — OLE2 compound file, внутри поток "Workbook" (BIFF8).
+   Парсим без зависимостей: OLE2-контейнер -> поток Workbook -> BIFF8-records. */
+
+function rkToNumber(rk) {
+  const f = rk & 0x01;          // 1 = значение / 100
+  const isInt = (rk & 0x02) !== 0; // 1 = 16-bit integer, 0 = 30-bit float
+  const v = rk & 0xfffc;
+  let num;
+  if (isInt) {
+    num = (v >>> 2) & 0xffff;
+    if (rk & 0x80000000) num = -num;
+  } else {
+    // 30 bits (bits 2-31) = верхние 30 бит 64-bit IEEE double; сдвиг влево 32
+    const buf = Buffer.alloc(8);
+    buf.writeBigUInt64LE((BigInt(v) << 32n), 0);
+    num = buf.readDoubleLE(0);
+  }
+  if (f) num /= 100;
+  return num;
+}
+
+function numStr(n) {
+  if (!Number.isFinite(n)) return '';
+  return Number.isInteger(n) ? String(n) : String(n);
+}
+
+/* таблица cp1251 → unicode (стандартная для русского Excel .xls 8-битных строк) */
+const CP1251 = (function () {
+  const t = new Array(256);
+  for (let i = 0; i < 256; i++) t[i] = String.fromCharCode(i); // fallback latin1
+  const map = {
+    0x80: 0x0402, 0x81: 0x0403, 0x82: 0x201A, 0x83: 0x0453, 0x84: 0x201E, 0x85: 0x2022,
+    0x86: 0x2020, 0x87: 0x2021, 0x88: 0x20AC, 0x89: 0x2039, 0x8A: 0x203A, 0x8B: 0x0452,
+    0x8C: 0x2018, 0x8D: 0x2019, 0x8E: 0x201C, 0x8F: 0x201D, 0x90: 0x2012, 0x91: 0x2013,
+    0x92: 0x2014, 0x93: 0x2026, 0x94: 0x2025, 0x95: 0x2023, 0x96: 0x2015, 0x97: 0x2017,
+    0x98: 0x2019, 0x99: 0x2018, 0x9A: 0x201C, 0x9B: 0x201D, 0x9C: 0x201E, 0x9D: 0x2022,
+    0x9E: 0x2020, 0x9F: 0x2021, 0xA0: 0x00A0, 0xA1: 0x040E, 0xA2: 0x045E, 0xA3: 0x0408,
+    0xA4: 0x00A4, 0xA5: 0x0451, 0xA6: 0x00A6, 0xA7: 0x00A7, 0xA8: 0x0401, 0xA9: 0x00A9,
+    0xAA: 0x0407, 0xAB: 0x00AB, 0xAC: 0x00AC, 0xAD: 0x00AD, 0xAE: 0x00AE, 0xAF: 0x00AF,
+    0xB0: 0x00B0, 0xB1: 0x045E, 0xB2: 0x0408, 0xB3: 0x00B3, 0xB4: 0x00B4, 0xB5: 0x0451,
+    0xB6: 0x00B6, 0xB7: 0x00B7, 0xB8: 0x0459, 0xB9: 0x00B9, 0xBA: 0x045A, 0xBB: 0x00BB,
+    0xBC: 0x00BC, 0xBD: 0x045C, 0xBE: 0x040F, 0xBF: 0x00BF,
+    0xC0: 0x0410, 0xC1: 0x0411, 0xC2: 0x0412, 0xC3: 0x0413, 0xC4: 0x0414, 0xC5: 0x0415,
+    0xC6: 0x0416, 0xC7: 0x0417, 0xC8: 0x0418, 0xC9: 0x0419, 0xCA: 0x041A, 0xCB: 0x041B,
+    0xCC: 0x041C, 0xCD: 0x041D, 0xCE: 0x041E, 0xCF: 0x041F, 0xD0: 0x0420, 0xD1: 0x0421,
+    0xD2: 0x0422, 0xD3: 0x0423, 0xD4: 0x0424, 0xD5: 0x0425, 0xD6: 0x0426, 0xD7: 0x0427,
+    0xD8: 0x00D8, 0xD9: 0x0428, 0xDA: 0x0429, 0xDB: 0x042A, 0xDC: 0x042B, 0xDD: 0x042C,
+    0xDE: 0x042D, 0xDF: 0x042E,
+    0xE0: 0x0430, 0xE1: 0x0431, 0xE2: 0x0432, 0xE3: 0x0433, 0xE4: 0x0434, 0xE5: 0x0435,
+    0xE6: 0x0436, 0xE7: 0x0437, 0xE8: 0x0438, 0xE9: 0x0439, 0xEA: 0x043A, 0xEB: 0x043B,
+    0xEC: 0x043C, 0xED: 0x043D, 0xEE: 0x043E, 0xEF: 0x043F, 0xF0: 0x0440, 0xF1: 0x0441,
+    0xF2: 0x0442, 0xF3: 0x0443, 0xF4: 0x0444, 0xF5: 0x0445, 0xF6: 0x0446, 0xF7: 0x0447,
+    0xF8: 0x0448, 0xF9: 0x0449, 0xFA: 0x044A, 0xFB: 0x044B, 0xFC: 0x044C, 0xFD: 0x044D,
+    0xFE: 0x044E, 0xFF: 0x044F,
+  };
+  for (const k in map) t[Number(k)] = String.fromCharCode(map[k]);
+  return t;
+})();
+
+/* расшифровка 8-битного символа (cp1251 для кириллицы, latin1 иначе) */
+function cp1251Char(b) { return CP1251[b]; }
+
+/* XLUnicodeString: charCount(2) + flags(1) + chars (1 или 2 байта) */
+function readXLUnicodeString(buf, off) {
+  const charCount = buf.readUInt16LE(off);
+  const flags = buf[off + 2];
+  const wide = (flags & 0x01) !== 0;
+  off += 3;
+  let s = '';
+  for (let i = 0; i < charCount; i++) {
+    if (wide) { s += String.fromCharCode(buf.readUInt16LE(off)); off += 2; }
+    else { s += cp1251Char(buf[off]); off += 1; }
+  }
+  return s;
+}
+
+/* Разбор SST (shared strings). records = [SST data, CONTINUE data...] */
+function parseSST(records) {
+  const unique = records[0].readUInt32LE(4);
+  const strings = [];
+  let rec = 0, pos = 8; // сSkip totalCount(4) + uniqueCount(4)
+  function ensure() { while (rec < records.length && pos >= records[rec].length) { rec++; pos = 0; } }
+  for (let i = 0; i < unique; i++) {
+    ensure();
+    const charCount = records[rec].readUInt16LE(pos); pos += 2;
+    let flags = records[rec][pos]; pos++;
+    let wide = (flags & 0x01) !== 0;
+    if (flags & 0x08) { pos += 2; } // rich text run count
+    if (flags & 0x04) { pos += 4; } // phonetic size
+    let s = '';
+    for (let c = 0; c < charCount; c++) {
+      if (pos >= records[rec].length) {
+        // CONTINUE: первый байт — флаг продолжения (ширина символов)
+        rec++; pos = 0;
+        wide = (records[rec][pos] & 0x01) !== 0; pos++;
+      }
+      if (wide) { s += String.fromCharCode(records[rec].readUInt16LE(pos)); pos += 2; }
+      else { s += cp1251Char(records[rec][pos]); pos += 1; }
+      if (pos >= records[rec].length) { rec++; pos = 0; }
+    }
+    strings.push(s);
+  }
+  return strings;
+}
+
+/* Проход BIFF8-records от off до EOF */
+function walkBiff(buf, start) {
+  const records = [];
+  let off = start;
+  while (off + 4 <= buf.length) {
+    const type = buf.readUInt16LE(off);
+    const len = buf.readUInt16LE(off + 2);
+    const data = buf.subarray(off + 4, off + 4 + len);
+    records.push({ type, data, off });
+    off += 4 + len;
+    if (type === 0x000a) break; // EOF
+  }
+  return records;
+}
+
+/* Разбор одного листа (worksheet substream) в строки */
+function parseBiffSheet(buf, start, sst) {
+  const rows = [];
+  function setCell(row, col, val) {
+    if (!rows[row]) rows[row] = [];
+    if (rows[row][col] == null) rows[row][col] = '';
+    rows[row][col] = val;
+  }
+  const records = walkBiff(buf, start);
+  for (const rec of records) {
+    const { type, data } = rec;
+    if (type === 0x00fd) { // LABELSST
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      const idx = data.readUInt32LE(6);
+      setCell(row, col, sst[idx] != null ? sst[idx] : '');
+    } else if (type === 0x0203) { // NUMBER
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      setCell(row, col, numStr(data.readDoubleLE(6)));
+    } else if (type === 0x027e) { // RK
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      setCell(row, col, numStr(rkToNumber(data.readUInt32LE(6))));
+    } else if (type === 0x00bd) { // MULRK
+      const row = data.readUInt16LE(0), colFirst = data.readUInt16LE(2);
+      let p = 4, col = colFirst;
+      while (p + 6 <= data.length - 2) {
+        setCell(row, col, numStr(rkToNumber(data.readUInt32LE(p + 2))));
+        p += 6; col++;
+      }
+    } else if (type === 0x0204) { // LABEL (BIFF5)
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      setCell(row, col, readXLUnicodeString(data, 6));
+    } else if (type === 0x0006) { // FORMULA — используем cached result
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      const res = data.readDoubleLE(6);
+      if (Number.isFinite(res)) setCell(row, col, numStr(res));
+    } else if (type === 0x0205) { // BOOLERR
+      const row = data.readUInt16LE(0), col = data.readUInt16LE(2);
+      if (data[7] === 0) setCell(row, col, data[6] ? 'TRUE' : 'FALSE');
+    }
+  }
+  // преобразовать в массив массивов, отбросить пустые строки
+  const out = [];
+  for (const r of rows) {
+    if (!r) continue;
+    const has = r.some(c => c != null && String(c).trim() !== '');
+    if (has) out.push(r);
+  }
+  return out;
+}
+
+/* OLE2 compound file: получить поток Workbook/Book */
+function readOle2Workbook(buf) {
+  const sig = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+  for (let i = 0; i < 8; i++) if (buf[i] !== sig[i]) throw new Error('Не корректный OLE2-файл');
+  const sectorSize = 1 << buf.readUInt16LE(30);
+  const miniSectorSize = 1 << buf.readUInt16LE(32);
+  const majorVer = buf.readUInt16LE(28) & 0xff;
+  const numFatSectors = buf.readUInt32LE(44);
+  const firstDirSector = buf.readUInt32LE(48);
+  const miniCutoff = buf.readUInt32LE(56);
+  const firstMiniFat = buf.readUInt32LE(60);
+  const numMiniFat = buf.readUInt32LE(64);
+  const firstDifat = buf.readUInt32LE(68);
+  const numDifat = buf.readUInt32LE(72);
+  const ENDOFCHAIN = 0xfffffffe, FREESECT = 0xffffffff, FATSECT = 0xfffffffd;
+
+  // DIFAT: 109 записей в заголовке + цепочка DIFAT-секторов
+  const difat = [];
+  for (let i = 0; i < 109; i++) difat.push(buf.readUInt32LE(76 + i * 4));
+  let df = firstDifat, dn = numDifat;
+  while (df !== ENDOFCHAIN && dn > 0) {
+    const off = (df + 1) * sectorSize;
+    const cnt = sectorSize / 4;
+    for (let i = 0; i < cnt - 1; i++) difat.push(buf.readUInt32LE(off + i * 4));
+    df = buf.readUInt32LE(off + (cnt - 1) * 4); // следующий DIFAT-сектор
+    dn--;
+  }
+
+  // FAT
+  const fat = [];
+  for (let i = 0; i < difat.length && i < numFatSectors; i++) {
+    const fs = difat[i];
+    if (fs === ENDOFCHAIN || fs === FREESECT) continue;
+    const off = (fs + 1) * sectorSize;
+    const cnt = sectorSize / 4;
+    for (let j = 0; j < cnt; j++) fat.push(buf.readUInt32LE(off + j * 4));
+  }
+
+  // мини-FAT
+  const miniFat = [];
+  {
+    let ms = firstMiniFat, mn = numMiniFat;
+    while (ms !== ENDOFCHAIN && mn > 0) {
+      const off = (ms + 1) * sectorSize;
+      const cnt = sectorSize / 4;
+      for (let j = 0; j < cnt; j++) miniFat.push(buf.readUInt32LE(off + j * 4));
+      ms = fat[ms]; mn--;
+    }
+  }
+
+  // цепочка секторов через FAT
+  function readChain(startSector, size) {
+    const parts = [];
+    let sec = startSector, total = 0;
+    while (sec !== ENDOFCHAIN && sec !== FREESECT && total < size) {
+      const off = (sec + 1) * sectorSize;
+      parts.push(buf.subarray(off, off + sectorSize));
+      total += sectorSize;
+      sec = fat[sec];
+    }
+    return Buffer.concat(parts).subarray(0, size);
+  }
+  // цепочка через мини-FAT (внутри мини-потока)
+  function readMiniChain(startSector, size, miniBuf) {
+    const parts = [];
+    let sec = startSector, total = 0;
+    while (sec !== ENDOFCHAIN && total < size) {
+      const off = sec * miniSectorSize;
+      parts.push(miniBuf.subarray(off, off + miniSectorSize));
+      total += miniSectorSize;
+      sec = miniFat[sec];
+    }
+    return Buffer.concat(parts).subarray(0, size);
+  }
+
+  // Directory
+  const dirEntries = [];
+  {
+    let sec = firstDirSector;
+    while (sec !== ENDOFCHAIN && sec !== FREESECT) {
+      const off = (sec + 1) * sectorSize;
+      const sector = buf.subarray(off, off + sectorSize);
+      const count = sectorSize / 128;
+      for (let i = 0; i < count; i++) {
+        const e = sector.subarray(i * 128, i * 128 + 128);
+        const nameLen = e.readUInt16LE(64);
+        const type = e[66];
+        const startSec = e.readUInt32LE(116);
+        let size;
+        if (majorVer >= 4) size = e.readUInt32LE(120) | (e.readUInt32LE(124) << 32);
+        else size = e.readUInt32LE(120);
+        let name = '';
+        const charCount = Math.floor((nameLen - 2) / 2); // без завершающего NUL
+        for (let i = 0; i < charCount; i++) name += String.fromCharCode(e.readUInt16LE(i * 2));
+        dirEntries.push({ name, type, startSec, size });
+      }
+      sec = fat[sec];
+    }
+  }
+
+  const root = dirEntries[0];
+  const miniStream = root && root.startSec !== ENDOFCHAIN && root.size > 0
+    ? readChain(root.startSec, root.size) : Buffer.alloc(0);
+
+  // найти Workbook (BIFF8) или Book (BIFF5)
+  const entry = dirEntries.find(d => d.type === 2 && (d.name === 'Workbook' || d.name === 'Book'));
+  if (!entry) throw new Error('В файле .xls нет потока Workbook');
+
+  if (entry.size < miniCutoff && miniStream.length) {
+    return readMiniChain(entry.startSec, entry.size, miniStream);
+  }
+  return readChain(entry.startSec, entry.size);
+}
+
+/* Разбор .xls: OLE2 -> Workbook stream -> BIFF8 -> строки (как readXlsx) */
+function readXls(buf) {
+  const wb = readOle2Workbook(buf);
+  // глобальный субпоток: BOF(globals) ... BOUNDSHEET, SST ... EOF
+  const globals = walkBiff(wb, 0);
+  let sst = [];
+  const sheets = [];
+  for (const rec of globals) {
+    if (rec.type === 0x00fc) { // SST
+      const cont = [];
+      let off = rec.off + 4 + rec.data.length;
+      while (off + 4 <= wb.length && wb.readUInt16LE(off) === 0x003c) { // CONTINUE
+        const len = wb.readUInt16LE(off + 2);
+        cont.push(wb.subarray(off + 4, off + 4 + len));
+        off += 4 + len;
+      }
+      sst = parseSST([rec.data].concat(cont));
+    } else if (rec.type === 0x0085) { // BOUNDSHEET
+      const sheetOff = rec.data.readUInt32LE(0);
+      const name = readXLUnicodeString(rec.data, 6);
+      sheets.push({ off: sheetOff, name });
+    }
+  }
+  const allRows = [];
+  for (const sh of sheets) {
+    const sheetRows = parseBiffSheet(wb, sh.off, sst);
+    for (const r of sheetRows) allRows.push(r);
+  }
+  return allRows;
+}
+
+
 /* ---------- Загрузка файла (PDF / Excel / CSV) ---------- */
 ipcMain.handle('pick-file', async (e, kind) => {
   const isExcel = kind === 'excel';
@@ -1084,9 +1402,8 @@ ipcMain.handle('pick-file', async (e, kind) => {
           return { canceled: false, filePath, kind: 'xlsx', rows };
         }
         if (fmt === 'ole2') {
-          const err = new Error('Файл в старом формате .xls (Excel 97–2003) не поддерживается. Откройте его в Excel/LibreOffice и сохраните как .xlsx.');
-          err.isOldXls = true;
-          throw err;
+          const rows = readXls(buf);
+          return { canceled: false, filePath, kind: 'xls', rows };
         }
       }
       // неизвестный расширение — попробуем как csv
