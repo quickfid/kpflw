@@ -9,6 +9,7 @@ const suites = [
   ['features.test.js', 'дополнительные функции'],
   ['deepseek.test.js', 'клиент DeepSeek'],
   ['xlsx.test.js', 'парсер xlsx'],
+  ['xls.test.js', 'парсер xls'],
   ['ids.js', 'разметка и id'],
 ];
 

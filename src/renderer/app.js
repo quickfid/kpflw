@@ -635,7 +635,7 @@
     if (!res || res.canceled) return;
     if (res.kind === 'error') { toast('Ошибка файла: ' + (res.error || 'не удалось прочитать')); return; }
     let text;
-    if (res.kind === 'xlsx') {
+    if (res.kind === 'xlsx' || res.kind === 'xls') {
       // rows — массив массивов строк; превращаем в TSV для общего parsePasted
       text = (res.rows || []).map(r => (r || []).map(c => c == null ? '' : String(c)).join('\t')).join('\n');
     } else {
