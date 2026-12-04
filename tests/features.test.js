@@ -45,11 +45,12 @@ async function boot(storage) {
   const setVal = (sel, val, evt) => { const el = $(sel); el.value = val; el.dispatchEvent(new win.Event(evt || 'input', { bubbles: true })); return el; };
   const click = sel => $(sel).click();
   const radio = (name, val) => { const r = doc.querySelector(`input[name="${name}"][value="${val}"]`); r.checked = true; r.dispatchEvent(new win.Event('change', { bubbles: true })); };
+  const check = (sel, checked) => { const el = $(sel); el.checked = !!checked; el.dispatchEvent(new win.Event('change', { bubbles: true })); return el; };
   const text = sel => norm($(sel).textContent);
   const val = sel => $(sel).value;
   const hidden = sel => $(sel).hidden;
   const dumpStorage = () => Object.fromEntries(Object.keys(win.localStorage).map(k => [k, win.localStorage.getItem(k)]));
-  return { win, doc, $, $$, setVal, click, radio, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured, getOpened: () => win.__opened };
+  return { win, doc, $, $$, setVal, click, radio, check, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured, getOpened: () => win.__opened };
 }
 
 let n = 0;
@@ -82,6 +83,7 @@ const parseCsvLine = line => {
     a.setVal('#rule-markup-alt', '25');
     a.setVal('#rule-threshold', '1 000 000');
     a.setVal('#rule-vat', '20');
+    a.check('#rule-threshold-enabled', true);
     a.click('#settings-ok');
     assert.ok(a.hidden('#settings-overlay'));
     assert.ok(a.text('#invoices .badge.markup').includes('наценка +10%'), a.text('#invoices .badge.markup'));
@@ -122,6 +124,7 @@ const parseCsvLine = line => {
     a.setVal('#rule-markup-alt', '-5');
     a.setVal('#rule-threshold', '');
     a.setVal('#rule-vat', '500');
+    a.check('#rule-threshold-enabled', true);
     a.click('#settings-ok');
     a.click('#btn-example');
     a.click('#btn-generate');
@@ -186,12 +189,12 @@ const parseCsvLine = line => {
     // цена остаётся 980, ноpriceKind = incl — база для наценки без НДС
     const row = a.$('.invoice tbody tr');
     assert.strictEqual(row.querySelector('input[data-f="price"]').value, '980');
-    // формирование: 980 с НДС -> база 803,28; итог below порога -> наценка 20% -> 963,94; *12
+    // формирование: 980 с НДС -> база 803,28; порог выключен -> наценка 15% -> 923,77; *12
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
     const total = a.text('#doc [data-total]');
-    // 803,28 * 1,20 = 963,94; * 12 = 11 567,28
-    assert.ok(total.includes('11' + NB + '567,28'), 'итог: ' + total);
+    // 803,28 * 1,15 = 923,77; * 12 = 11 085,24
+    assert.ok(total.includes('11' + NB + '085,24'), 'итог: ' + total);
     assert.deepStrictEqual(a.errors, []);
   });
 
@@ -273,6 +276,9 @@ const parseCsvLine = line => {
     const a = await boot();
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (0)');
     a.click('#btn-example');
+    a.click('#btn-settings');
+    a.check('#rule-threshold-enabled', true);
+    a.click('#settings-ok');
     a.click('#btn-generate');
     assert.strictEqual(a.text('#btn-registry'), 'Реестр КП (1)');
     const reg = JSON.parse(a.storage()['kp-assistant.registry.v1']);
@@ -364,6 +370,9 @@ const parseCsvLine = line => {
   await t('CSV: registry export', async () => {
     const a = await boot();
     a.click('#btn-example');
+    a.click('#btn-settings');
+    a.check('#rule-threshold-enabled', true);
+    a.click('#settings-ok');
     a.click('#btn-generate');
 
     a.click('#btn-registry');

@@ -80,7 +80,10 @@ if (!isDev) {
 app.commandLine.appendSwitch('disable-gpu-compositing');
 
 /* ---------- Хранилище ---------- */
-let storeFile = null;
+/* 3.11: хранилище разделено по зонам — не один крупный store.json,
+   а отдельные файлы: settings, draft, registry, deepseek, others.
+   API store:get/store:set остаётся прежним; чтение объединяет зоны. */
+let storeFiles = null;
 
 function dataDir() {
   // в инсталляции/портативной сборке — рядом с приложением; в разработке — в профилях
@@ -91,28 +94,72 @@ function dataDir() {
   }
 }
 
-function storeLoad() {
-  if (!storeFile) {
-    const dir = dataDir();
-    fs.mkdirSync(dir, { recursive: true });
-    storeFile = path.join(dir, 'store.json');
-  }
+// зона по ключу: настройки/реестр/черновик/DeepSeek
+const ZONE_KEYS = {
+  'kp-assistant.rules.v1': 'settings',
+  'kp-assistant.profiles.v1': 'settings',
+  'kp-assistant.templates.v1': 'settings',
+  'kp-assistant.suppliers.v1': 'settings',
+  'kp-assistant.lastNumber.v1': 'settings',
+  'kp-assistant.sheetUrl.v1': 'settings',
+  'kp-assistant.responsible.v1': 'settings',
+  'kp-assistant.draft.v1': 'draft',
+  'kp-assistant.registry.v1': 'registry',
+  'kp-assistant.deepseek.v1': 'deepseek',
+};
+function zoneOf(key) { return ZONE_KEYS[key] || 'others'; }
+
+function storePaths() {
+  if (storeFiles) return storeFiles;
+  const dir = dataDir();
+  fs.mkdirSync(dir, { recursive: true });
+  storeFiles = {
+    settings: path.join(dir, 'settings.json'),
+    draft: path.join(dir, 'draft.json'),
+    registry: path.join(dir, 'registry.json'),
+    deepseek: path.join(dir, 'deepseek.json'),
+    others: path.join(dir, 'store.json'),
+  };
+  return storeFiles;
+}
+
+function storeReadZone(zone) {
   try {
-    return JSON.parse(fs.readFileSync(storeFile, 'utf8'));
-  } catch (e) {
-    return {};
+    const p = storePaths()[zone];
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (e) { return {}; }
+}
+
+function storeWriteZone(zone, obj) {
+  const p = storePaths()[zone];
+  const tmp = p + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+  fs.renameSync(tmp, p);
+}
+
+function storeLoad() {
+  const paths = storePaths();
+  const data = {};
+  for (const zone of Object.keys(paths)) {
+    const zoneData = storeReadZone(zone);
+    for (const k of Object.keys(zoneData)) data[k] = zoneData[k];
   }
+  return data;
 }
 
 function storeSave(obj) {
-  if (!storeFile) {
-    const dir = dataDir();
-    fs.mkdirSync(dir, { recursive: true });
-    storeFile = path.join(dir, 'store.json');
+  // запись — по зонам: каждая зона сохраняется в свой файл
+  const byZone = {};
+  for (const k of Object.keys(obj)) {
+    const z = zoneOf(k);
+    (byZone[z] = byZone[z] || {})[k] = obj[k];
   }
-  const tmp = storeFile + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
-  fs.renameSync(tmp, storeFile);
+  for (const zone of Object.keys(byZone)) {
+    // дописываем в зону те ключи, которые уже есть в файле
+    const existing = storeReadZone(zone);
+    const merged = Object.assign(existing, byZone[zone]);
+    storeWriteZone(zone, merged);
+  }
 }
 
 ipcMain.handle('store:get', (e, key) => {
@@ -197,11 +244,40 @@ ipcMain.handle('pick-pdf', async () => {
      CMap, привязанный к текущему шрифту (оператор Tf).
    ===================================================================== */
 
+/* 3.8: лимит размера PDF (50 МБ). 3.10: защита от ошибок разбора —
+   некорректный файл даёт читаемую ошибку, а не падение приложения. */
+const PDF_MAX_BYTES = 50 * 1024 * 1024;
 function extractText(filePath) {
-  const raw = fs.readFileSync(filePath);
+  let raw;
+  try {
+    const st = fs.statSync(filePath);
+    if (st.size > PDF_MAX_BYTES) {
+      const err = new Error('Файл PDF слишком большой (более 50 МБ) — разбор отменён.');
+      err.isTooLarge = true;
+      throw err;
+    }
+    raw = fs.readFileSync(filePath);
+  } catch (e) {
+    if (e.isTooLarge) throw e;
+    const err = new Error('Не удалось прочитать PDF-файл: ' + e.message);
+    err.isReadError = true;
+    throw err;
+  }
+  if (!raw || raw.length === 0) {
+    const err = new Error('PDF-файл пустой.');
+    err.isReadError = true;
+    throw err;
+  }
 
   // ---- 1. Разобрали объекты PDF ----
-  const objs = parsePdfObjects(raw);
+  let objs;
+  try {
+    objs = parsePdfObjects(raw);
+  } catch (e) {
+    const err = new Error('Не удалось разобрать PDF (некорректный файл): ' + e.message);
+    err.isParseError = true;
+    throw err;
+  }
 
   // ---- 2. Собрать CMap для каждого шрифта ----
   // cmapsByFont: {fontObjNum -> Map(cid -> char)}
@@ -508,49 +584,92 @@ ipcMain.handle('export-xlsx', async (e, filename, sheets) => {
   return { canceled: false, filePath };
 });
 
+/* 3.5: все листы (arr), не только первый. 3.6: форматирование —
+   жирный заголовок, ширина колонок, числовые форматы, итоговые строки. */
 function buildXlsx(sheets) {
-  const arr = Array.isArray(sheets) ? sheets : [sheets];
+  const arr = (Array.isArray(sheets) ? sheets : [sheets]).filter(sh => sh && Array.isArray(sh.rows));
   const parts = [];
+  const n = arr.length;
   // [Content_Types].xml
-  parts.push(['[Content_Types].xml',
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  let ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
-    '</Types>']);
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>';
+  for (let i = 0; i < n; i++) {
+    ct += '<Override PartName="/xl/worksheets/sheet' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+  }
+  ct += '</Types>';
+  parts.push(['[Content_Types].xml', ct]);
   parts.push(['_rels/.rels',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
     '</Relationships>']);
+  // workbook.xml — все листы с именами (рестрикт 31 знак, уникальность)
+  const sheetNames = arr.map((sh, i) => {
+    const raw = String(sh.name || 'Лист' + (i + 1)).replace(/[\\/*?\[\]:]/g, ' ').slice(0, 31) || 'Лист' + (i + 1);
+    return { name: raw, id: i + 1 };
+  });
+  const used = new Set();
+  sheetNames.forEach(sn => { let v = sn.name, k = 2; while (used.has(v.toLowerCase())) { v = sn.name.slice(0, 29) + '(' + k + ')'; k++; } used.add(v.toLowerCase()); sn.name = v; });
   parts.push(['xl/workbook.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-    '<sheets><sheet name="' + escXml(arr[0].name || 'Лист1') + '" sheetId="1" r:id="rId1"/></sheets></workbook>']);
-  parts.push(['xl/_rels/workbook.xml.rels',
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
-    '</Relationships>']);
+    '<sheets>' + sheetNames.map((sn, i) => '<sheet name="' + escXml(sn.name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join('') + '</sheets></workbook>']);
+  let rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">';
+  for (let i = 0; i < n; i++) {
+    rels += '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>';
+  }
+  rels += '</Relationships>';
+  parts.push(['xl/_rels/workbook.xml.rels', rels]);
 
-  const rowsXml = arr[0].rows.map((row, ri) => {
-    const cells = row.map((val, ci) => {
-      const ref = colRef(ci) + (ri + 1);
-      if (val == null || val === '') return '<c r="' + ref + '"/>';
-      if (typeof val === 'number' && Number.isFinite(val)) {
-        return '<c r="' + ref + '"><v>' + val + '</v></c>';
-      }
-      return '<c r="' + ref + '" t="inlineStr"><is><t xml:space="preserve">' + escXml(String(val)) + '</t></is></c>';
-    }).join('');
-    return '<row r="' + (ri + 1) + '">' + cells + '</row>';
-  }).join('');
-  parts.push(['xl/worksheets/sheet1.xml',
+  // styles.xml: 0 — без стиля, 1 — заголовок (жирный), 2 — итог (жирный)
+  parts.push(['xl/styles.xml',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    '<sheetData>' + rowsXml + '</sheetData></worksheet>']);
+    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>' +
+    '<font><b/><sz val="11"/><name val="Calibri"/></font>' +
+    '<font><b/><sz val="12"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="1"><fill><patternFill patternType="none"/></fill></fills>' +
+    '<borders count="1"><border/></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+    '<cellXfs count="3">' +
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '</cellXfs></styleSheet>']);
+
+  const isTotal = (row) => row.length > 0 && /^(Итого|В том числе|Всего)/.test(String(row[0]));
+
+  for (let si = 0; si < n; si++) {
+    const sheet = arr[si];
+    const rowsXml = sheet.rows.map((row, ri) => {
+      const header = row.length > 0 && String(row[0]).trim() === '№';
+      const total = isTotal(row);
+      const cells = row.map((val, ci) => {
+        const ref = colRef(ci) + (ri + 1);
+        let style = '';
+        if (header || total) style = ' s="' + (total ? '2' : '1') + '"';
+        if (val == null || val === '') return '<c r="' + ref + '"' + style + '/>';
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          return '<c r="' + ref + '"' + style + '><v>' + val + '</v></c>';
+        }
+        return '<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + escXml(String(val)) + '</t></is></c>';
+      }).join('');
+      return '<row r="' + (ri + 1) + '"' + ((header || total) ? ' ht="20" customHeight="1"' : '') + '>' + cells + '</row>';
+    }).join('');
+    const widths = sheet.rows.reduce((m, r) => r.forEach((v, i) => { const len = String(v == null ? '' : v).length; if (len > (m[i] || 0)) m[i] = len; return m; }), []);
+    const colsXml = widths.map((w, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + Math.min(42, Math.max(10, w + 3)) + '" customWidth="1"/>').join('');
+    parts.push(['xl/worksheets/sheet' + (si + 1) + '.xml',
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+      '<cols>' + colsXml + '</cols>' +
+      '<sheetData>' + rowsXml + '</sheetData></worksheet>']);
+  }
 
   return zipStore(parts.map(p => [p[0], Buffer.from(p[1], 'utf8')]));
 }
@@ -656,11 +775,8 @@ ipcMain.handle('ocr-image', async (e, filePath) => {
 const DEEPSEEK_AUTH_KEY = 'kp-assistant.deepseek.v1';
 
 function deepseekAuth() {
-  try {
-    const raw = fs.readFileSync(storeFile, 'utf8');
-    const data = JSON.parse(raw);
-    return data[DEEPSEEK_AUTH_KEY] || null;
-  } catch (e) { return null; }
+  const data = storeReadZone('deepseek');
+  return data[DEEPSEEK_AUTH_KEY] || null;
 }
 
 function deepseekWasmPath() {
@@ -683,26 +799,43 @@ function deepseekWasmCachePath() {
 
 ipcMain.handle('ai-get-auth', async () => {
   const auth = deepseekAuth();
-  return { cookieHeader: auth ? auth.cookieHeader : '', token: auth ? auth.token : '' };
+  return { cookieHeader: auth ? auth.cookieHeader : '', token: auth ? auth.token : '', apiKey: auth ? auth.apiKey : '' };
 });
 
-ipcMain.handle('ai-set-auth', async (e, cookieHeader, token) => {
+ipcMain.handle('ai-set-auth', async (e, cookieHeader, token, apiKey) => {
   const data = storeLoad();
-  data[DEEPSEEK_AUTH_KEY] = { cookieHeader: String(cookieHeader || ''), token: String(token || '') };
+  data[DEEPSEEK_AUTH_KEY] = {
+    cookieHeader: String(cookieHeader || ''),
+    token: String(token || ''),
+    apiKey: String(apiKey || '').trim(),
+  };
   storeSave(data);
   return { ok: true };
 });
 
-/* вызов модели. prompt — строка (или массив сообщений). Возвращает текст. */
+/* вызов модели. messages — массив сообщений или строка.
+   При наличии API-ключа (ds-...) — официальный API, иначе веб-клиент. */
 ipcMain.handle('ai-complete', async (e, messages, opts) => {
   try {
     const auth = deepseekAuth();
+    const modelType = (opts && opts.model) || 'deepseek-reasoner';
+    const msgList = Array.isArray(messages) ? messages : [{ role: 'user', content: String(messages || '') }];
+    // 3.7: официальный API гипотетически поддерживает model deepseek-chat
+    const apiKey = auth && auth.apiKey ? String(auth.apiKey).trim() : '';
+    if (apiKey) {
+      const { completeOfficial } = require('./deepseek.js');
+      const text = await completeOfficial({
+        apiKey, prompt: msgList.map(m => (m && m.role === 'assistant' ? 'Assistant: ' : 'User: ') + String((m && m.content) || '')).join('\n\n'),
+        modelType: modelType === 'deepseek-reasoner' ? 'deepseek-chat' : modelType,
+        transport: makeNetTransport(),
+      });
+      return { ok: true, text };
+    }
     if (!auth || !auth.cookieHeader || !auth.token) {
-      return { ok: false, error: 'Не настроена авторизация DeepSeek (cookie + токен).' };
+      return { ok: false, error: 'Не настроена авторизация DeepSeek (cookie + токен) или API-ключ.' };
     }
     const { DeepSeekClient, messagesToPrompt } = require('./deepseek.js');
-    const prompt = messagesToPrompt(Array.isArray(messages) ? messages : [{ role: 'user', content: String(messages || '') }]);
-    const modelType = (opts && opts.model) || 'deepseek-reasoner';
+    const prompt = messagesToPrompt(msgList);
     const client = new DeepSeekClient({
       cookieHeader: auth.cookieHeader,
       token: auth.token,
@@ -743,10 +876,9 @@ ipcMain.handle('ai-login', async () => {
     loginWindow = win;
     win.setMenuBarVisibility(false);
     // CloudFront/WAF на chat.deepseek.com блокирует Electron-User-Agent —
-    // подменяем на стандартный Chrome, чтобы страница вход loaded
-    win.webContents.setUserAgent(
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-    );
+    // подменяем на стандартный Chrome. 3.12: UA — по платформе, не хардкод Windows.
+    const platformTag = { win32: 'Windows NT 10.0; Win64; x64', darwin: 'Macintosh; Intel Mac OS X 10_15_7', linux: 'X11; Linux x86_64' }[process.platform] || 'Windows NT 10.0; Win64; x64';
+    win.webContents.setUserAgent('Mozilla/5.0 (' + platformTag + ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
     let loadFailed = null;
     win.webContents.on('did-fail-load', (e, code, desc, url) => {
       if (url === 'https://chat.deepseek.com/' || url.startsWith('https://chat.deepseek.com')) {
@@ -978,11 +1110,54 @@ function createWindow() {
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
+/* 3.13: проверка обновлений — при старте опрашиваем GitHub Releases
+   latest и сравниваем с текущей версией. При новейшей версии — уведомление. */
+function appVersion() {
+  try { return require('../package.json').version; } catch (e) { return '0.0.0'; }
+}
+function checkForUpdates() {
+  const https = require('https');
+  const cur = appVersion();
+  const req = https.get({
+    hostname: 'api.github.com', path: '/repos/quickfid/kpflw/releases/latest',
+    headers: { 'User-Agent': 'kpflw-app', 'Accept': 'application/vnd.github+json' },
+    timeout: 6000,
+  }, (res) => {
+    let body = '';
+    res.on('data', (d) => { body += d; });
+    res.on('end', () => {
+      try {
+        const data = JSON.parse(body);
+        const tag = String(data.tag_name || '').replace(/^v/, '');
+        if (tag && tag !== cur && compareVersions(tag, cur) > 0) {
+          const main = BrowserWindow.getAllWindows()[0];
+          if (main) {
+            main.webContents.send('update-available', { version: tag, url: data.html_url });
+          }
+        }
+      } catch (e) { /* ignore */ }
+    });
+  });
+  req.on('error', () => {});
+  req.on('timeout', () => { req.destroy(); });
+}
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(x => parseInt(x, 10) || 0);
+  const pb = String(b).split('.').map(x => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const da = pa[i] || 0, db = pb[i] || 0;
+    if (da !== db) return da - db;
+  }
+  return 0;
+}
+
 app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+  // проверка обновлений — без задержки при старте, но в фоне
+  setTimeout(checkForUpdates, 2500);
 });
 
 app.on('window-all-closed', () => {

@@ -135,13 +135,18 @@ t('custom rules', () => {
   const model = { invoices: [{ supplier: 'ООО X', rows: [{ name: 'Товар', qty: 1, price: 100000, unit: 'шт.', category: '' }] }], deliveryLine: null };
   const d = calculate(model);
   assert.deepStrictEqual(d.rules, DEFAULT_RULES);
-  assert.strictEqual(d.pct, 20);
-  const r = calculate(model, { markup: 10, markupAlt: 25, thresholdCents: 5000000, vat: 20 });
-  assert.strictEqual(r.pct, 10);                 // 110 000 >= 50 000
+  assert.strictEqual(d.pct, 15);                 // порог по умолчанию выключен — наценка остаётся 15%
+  // порог явно включён: 115 000 < 150 000 -> замена на markupAlt 20%
+  const rt = calculate(model, { markup: 15, markupAlt: 20, thresholdCents: 15000000, vat: 20, thresholdEnabled: true });
+  assert.strictEqual(rt.pct, 20);
+  // итог 110 000 >= порога 50 000 -> наценка остаётся 10%
+  const r = calculate(model, { markup: 10, markupAlt: 25, thresholdCents: 5000000, vat: 20, thresholdEnabled: true });
+  assert.strictEqual(r.pct, 10);
   assert.strictEqual(r.totalCents, 11000000);
   assert.strictEqual(r.vatCents, vatFromTotalCents(11000000, 20));
   assert.strictEqual(r.vatCents, 1833333);
-  const r2 = calculate(model, { markup: 10, markupAlt: 25, thresholdCents: 20000000, vat: 20 });
+  // порог 20M: итог 110 000 < 200 000 -> замена на 25%
+  const r2 = calculate(model, { markup: 10, markupAlt: 25, thresholdCents: 20000000, vat: 20, thresholdEnabled: true });
   assert.strictEqual(r2.pct, 25);                // 110 000 < 200 000
   assert.strictEqual(r2.totalCents, 12500000);
   assert.strictEqual(vatFromTotalCents(100, 0), 0);

@@ -165,6 +165,7 @@
     <button class="btn" id="btn-next" type="button">Новое КП →</button>
   </div>
   <div id="stale" class="stale" hidden>Данные изменились после расчёта. Нажмите «Сформировать КП», чтобы пересчитать документ.</div>
+  <button id="undo-toast" class="undo-toast" type="button" hidden>Отменить последнее действие (Ctrl+Z)</button>
   <div class="card checks" id="checks"></div>
 </section>
 
@@ -180,6 +181,7 @@
       <div class="field col-3"><label for="rule-markup-alt">Наценка при пересчёте, %</label><input id="rule-markup-alt" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-threshold">Порог, ₽</label><input id="rule-threshold" type="text" inputmode="decimal"></div>
       <div class="field col-3"><label for="rule-vat">НДС, %</label><input id="rule-vat" type="text" inputmode="decimal"></div>
+      <div class="field col-12"><label class="check"><input type="checkbox" id="rule-threshold-enabled"> Включить автозамену наценки по порогу (иначе наценка остаётся явно заданной)</label></div>
     </div>
     <hr class="sep">
     <h3>AI-помощник (DeepSeek)</h3>
@@ -191,6 +193,7 @@
     <div class="grid">
       <div class="field col-12"><label for="ai-cookie">Cookie (или оставьте пустым — соберётся автоматически)</label><textarea id="ai-cookie" rows="2" placeholder="ds_session_id=...; другой=..."></textarea></div>
       <div class="field col-12"><label for="ai-token">Токен (userToken)</label><input id="ai-token" type="password" placeholder="значение userToken"></div>
+      <div class="field col-12"><label for="ai-apikey">API-ключ DeepSeek (ds-...) — официальный API, вместо cookie+токен</label><input id="ai-apikey" type="password" placeholder="ds-... (можно оставить пустым)"></div>
       <div class="field col-6"><label for="ai-model">Модель</label>
         <select id="ai-model">
           <option value="deepseek-reasoner">deepseek-reasoner (с рассуждением)</option>
@@ -289,6 +292,7 @@
 <noscript><p style="padding:16px">Для работы приложения нужен JavaScript.</p></noscript>
 <script src="core.js"></script>
 <script src="doc-css.js"></script>
+<script src="util.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

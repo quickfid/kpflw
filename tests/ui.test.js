@@ -43,11 +43,12 @@ async function boot(storage) {
   const setVal = (sel, val, evt) => { const el = $(sel); el.value = val; el.dispatchEvent(new win.Event(evt || 'input', { bubbles: true })); return el; };
   const click = sel => $(sel).click();
   const radio = (name, val) => { const r = doc.querySelector(`input[name="${name}"][value="${val}"]`); r.checked = true; r.dispatchEvent(new win.Event('change', { bubbles: true })); };
+  const check = (sel, checked) => { const el = $(sel); el.checked = !!checked; el.dispatchEvent(new win.Event('change', { bubbles: true })); return el; };
   const text = sel => norm($(sel).textContent);
   const val = sel => $(sel).value;
   const hidden = sel => $(sel).hidden;
   const dumpStorage = () => Object.fromEntries(Object.keys(win.localStorage).map(k => [k, win.localStorage.getItem(k)]));
-  return { win, doc, $, $$, setVal, click, radio, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured };
+  return { win, doc, $, $$, setVal, click, radio, check, text, val, hidden, errors, storage: dumpStorage, getCaptured: () => win.__captured };
 }
 
 let n = 0;
@@ -96,6 +97,9 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     const a = await boot();
     a.click('#btn-example');
     assert.strictEqual(a.val('#number'), '1');
+    a.click('#btn-settings');
+    a.check('#rule-threshold-enabled', true);
+    a.click('#settings-ok');
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
     assert.ok(!a.hidden('#preview'));
@@ -113,15 +117,18 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     const rows = a.$$('#doc .items tbody tr');
     assert.strictEqual(rows.length, 12);
     assert.deepStrictEqual(rows.map(tr => norm(tr.children[0].textContent)), ['1','2','3','4','5','6','7','8','9','10','11','12']);
+    // Категории выключены — порядок по названию
     assert.deepStrictEqual(rows.map(tr => norm(tr.children[1].textContent)), [
-      'Воздуховод круглый Ø315 L=1000', 'Воздуховод прямоугольный 500x300', 'Отвод круглый Ø315 90°',
-      'Переход круглый Ø315/Ø250', 'Тройник круглый Ø315', 'Шумоглушитель ГТК 315', 'Дроссель-клапан Ø315',
-      'Клапан обратный КО 500x300', 'Решётка вентиляционная 300x150', 'Диффузор круглый Ø200',
-      'Изоляция трубная K-FLEX ST 28x13', 'Изоляция рулонная K-FLEX AIR 10 мм',
+      'Изоляция рулонная K-FLEX AIR 10 мм', 'Изоляция трубная K-FLEX ST 28x13', 'Диффузор круглый Ø200',
+      'Решётка вентиляционная 300x150', 'Дроссель-клапан Ø315', 'Тройник круглый Ø315',
+      'Шумоглушитель ГТК 315', 'Отвод круглый Ø315 90°', 'Переход круглый Ø315/Ø250',
+      'Воздуховод круглый Ø315 L=1000', 'Воздуховод прямоугольный 500x300', 'Клапан обратный КО 500x300',
     ]);
-    assert.strictEqual(norm(rows[0].children[4].textContent), '1' + NB + '176,00');
-    assert.strictEqual(norm(rows[0].children[5].textContent), '14' + NB + '112,00');
-    assert.strictEqual(norm(rows[1].children[4].textContent), '1' + NB + '450,00'); // Приоритет — без наценки
+    // rows[0] — «Изоляция рулонная» (ТеплоИзол, +20%): 640 × 1,20 = 768; ×15 = 11 520
+    assert.strictEqual(norm(rows[0].children[4].textContent), '768,00');
+    assert.strictEqual(norm(rows[0].children[5].textContent), '11' + NB + '520,00');
+    // Приоритет без наценки — «Решётка» (позиция 4 в новом порядке): 450,00
+    assert.strictEqual(norm(rows[3].children[4].textContent), '450,00');
     assert.strictEqual(a.$('#doc [data-total]').textContent, '80\u00A0480,00'); // неразрывный пробел
     assert.strictEqual(a.text('#doc [data-total]'), '80' + NB + '480,00');
     assert.strictEqual(a.text('#doc [data-vat]'), '14' + NB + '512,79');
@@ -208,7 +215,8 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     const setField = (rowEl, f, v) => { const el = rowEl.querySelector(`[data-f="${f}"]`); el.value = v; el.dispatchEvent(new a.win.Event('input', { bubbles: true })); };
     let row = inv().querySelector('[data-row]');
     setField(row, 'name', 'Отвод круглый Ø200');
-    assert.ok(row.querySelector('select[data-f="category"] option[value=""]').textContent.includes('Отводы'));
+    // Категории выключены по умолчанию — в селекте «Без категории»
+    assert.ok(row.querySelector('select[data-f="category"] option[value=""]').textContent.includes('Без категории'));
     setField(row, 'qty', '2');
     setField(row, 'unit', 'шт.');
     setField(row, 'price', '1 000,00');
@@ -291,8 +299,9 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
     a.setVal('#payment-term', 'в течение 2 дней');
     a.click('#btn-generate');
     assert.ok(a.hidden('#errors'), a.text('#errors'));
+    // Категории выключены — сортировка по названию
     assert.deepStrictEqual(a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent)), [
-      'Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Клапан обратный', 'Решётка 300x150',
+      'Решётка 300x150', 'Воздуховод круглый Ø315', 'Отвод круглый Ø315', 'Клапан обратный',
     ]);
     assert.ok(a.text('#doc .cond').includes('Доставка: включена, стоимость — 3 000,00 руб., до объекта: г. Псков'));
     assert.ok(a.text('#doc .cond').includes('Оплата: Предоплата 100% в течение 2 дней.'));
@@ -300,20 +309,32 @@ const t = async (name, fn) => { await fn(); n++; console.log('ok', n, '-', name)
   });
 
   await t('manual category assignment', async () => {
-    const a = await boot();
+    // Категории — пользовательские данные: включаем через правила хранилища
+    const storage = {
+      'kp-assistant.rules.v1': JSON.stringify({
+        markup: 15, markupAlt: 20, threshold: 150000, vat: 22, thresholdEnabled: false,
+        categoryRules: [
+          { category: 'Воздуховоды', keywords: ['воздуховод', 'труба'] },
+          { category: 'Отводы', keywords: ['отвод'] },
+          { category: 'Клапаны', keywords: ['клапан'] },
+          { category: 'Шумоглушители', keywords: ['шумоглуш'] },
+        ],
+      }),
+    };
+    const a = await boot(storage);
     a.click('#btn-example');
     a.click('#btn-generate');
     const rows = a.$$('#doc .items tbody tr');
     assert.strictEqual(rows.length, 12);
     assert.ok(a.text('#checks').includes('Позиции: 12 из 12'));
-    // ручная категория: «Шумоглушитель» -> «Прочее» (в конец)
+    // ручная категория: «Шумоглушитель» -> «Шумоглушители» (последняя категория)
     const inv = a.$$('.invoice')[2];
     const row = Array.from(inv.querySelectorAll('[data-row]')).find(r => r.querySelector('[data-f="name"]').value.includes('Шумоглушитель'));
     const sel = row.querySelector('select[data-f="category"]');
-    sel.value = '12'; sel.dispatchEvent(new a.win.Event('change', { bubbles: true }));
+    sel.value = 'Шумоглушители'; sel.dispatchEvent(new a.win.Event('change', { bubbles: true }));
     a.click('#btn-generate');
     const names = a.$$('#doc .items tbody tr').map(tr => norm(tr.children[1].textContent));
-    assert.strictEqual(names[11], 'Шумоглушитель ГТК 315');
+    assert.strictEqual(names[names.length - 1], 'Шумоглушитель ГТК 315');
   });
 
   await t('printable document: rendered in #doc', async () => {

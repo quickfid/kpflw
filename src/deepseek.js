@@ -22,6 +22,9 @@ const COMPLETION_PATH = '/api/v0/chat/completion';
 const SESSION_PATH = '/api/v0/chat_session/create';
 const POW_PATH = '/api/v0/chat/create_pow_challenge';
 const APP_VERSION = '2.0.0';
+// 3.7: официальный API DeepSeek (api.deepseek.com) — простой, без PoW/WAF.
+const OFFICIAL_BASE_URL = 'https://api.deepseek.com';
+const OFFICIAL_COMPLETION_PATH = '/chat/completions';
 // WASM-модуль PoW. На сборке скачиваем в assets/deepseek/; при отсутствии
 // — качаем из CDN при первом использовании.
 const WASM_CDN = 'https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm';
@@ -250,6 +253,55 @@ function baseHeaders(cookieHeader, token) {
   return headers;
 }
 
+/* 3.7: официальный API DeepSeek — POST /chat/completions с Bearer apiKey.
+   Stream-режим: SSE (stream=true) или обычный JSON при stream=false.
+   onText(text) — по частям. Возвращает полный текст. */
+async function completeOfficial({ apiKey, prompt, modelType = 'deepseek-chat', onText = null, stream = true, transport = null }) {
+  const doFetch = transport || ((url, opts) => fetch(url, opts));
+  const body = {
+    model: modelType,
+    messages: [{ role: 'user', content: prompt }],
+    stream,
+  };
+  const res = await doFetch(`${OFFICIAL_BASE_URL}${OFFICIAL_COMPLETION_PATH}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json;
+  try { json = JSON.parse(text); } catch (e) {
+    throw new Error(`Expected JSON from DeepSeek official API, got HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
+  if (res.status === 401 || res.status === 403) {
+    const err = new Error('Неверный или отсутствующий API-ключ DeepSeek (официальный API).');
+    err.isAuthError = true;
+    throw err;
+  }
+  if (!res.ok) {
+    throw new Error(`DeepSeek official API error: HTTP ${res.status}, ${JSON.stringify(json).slice(0, 200)}`);
+  }
+  if (json.error) {
+    const err = new Error(`DeepSeek official API error: ${json.error.message || JSON.stringify(json.error)}`);
+    err.isAuthError = json.error.code === 'authentication_error';
+    throw err;
+  }
+  if (stream && json.choices && json.choices[0] && json.choices[0].delta) {
+    // упакованный SSE: данные уже разобраны fetch-ом, но тут — JSON, читаем content
+    let full = '';
+    const delta = json.choices[0].delta && json.choices[0].delta.content;
+    if (delta) { full += delta; if (onText) onText(delta); }
+    return full;
+  }
+  const full = (json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '';
+  if (onText) onText(full);
+  return full;
+}
+
 class DeepSeekClient {
   constructor({ cookieHeader, token, wasmPath, cachePath = null, debug = false, transport = null }) {
     this.cookieHeader = cookieHeader || '';
@@ -391,6 +443,7 @@ module.exports = {
   APP_VERSION,
   WASM_CDN,
   DeepSeekClient,
+  completeOfficial,
   DeepSeekHash,
   messagesToPrompt,
   normalizeToken,

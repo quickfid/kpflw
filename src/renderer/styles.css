@@ -245,6 +245,22 @@
     background: var(--warn-bg); border: 1px solid #ecd6a6; color: var(--warn);
     border-radius: 8px; padding: 9px 14px; margin-bottom: 14px;
   }
+  /* 3.15: тост-кнопка «отменить» — поверхность под действие */
+  .undo-toast {
+    position: fixed; right: 22px; bottom: 22px; z-index: 60;
+    background: var(--ink); color: #fff; border: 1px solid var(--accent);
+    border-radius: 10px; padding: 11px 18px; font-size: 14px; cursor: pointer;
+    box-shadow: 0 8px 24px rgba(31, 39, 51, 0.28);
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .undo-toast:hover { background: var(--accent-dark); }
+  /* чекбокс «порог» в настройках — совпадает с современным стилем форм */
+  #rule-threshold-enabled {
+    width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;
+    vertical-align: middle; margin-right: 6px;
+  }
+  /* поле API-ключа в настройках AI */
+  #ai-apikey { width: 100%; }
   .checks h3 { margin: 0 0 8px; font-size: 15px; }
   .check-line { display: flex; gap: 8px; padding: 4px 0; font-size: 13px; }
   .check-line .ico { color: var(--ok); font-weight: 700; flex: none; }

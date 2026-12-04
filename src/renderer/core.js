@@ -33,8 +33,11 @@ const THRESHOLD_CENTS = 15000000;   // 150 000,00 ₽
 const MARKUP_DEFAULT = 15;          // % для поставщиков, кроме «Компании Приоритет»
 const MARKUP_ALT = 20;              // % при пересчёте, если итог с 15% меньше порога
 const VAT_RATE = 22;                // НДС, %
-/* Правила расчёта можно менять в настройках — это значения по умолчанию */
-const DEFAULT_RULES = { markup: MARKUP_DEFAULT, markupAlt: MARKUP_ALT, thresholdCents: THRESHOLD_CENTS, vat: VAT_RATE };
+/* Правила расчёта можно менять в настройках — это значения по умолчанию.
+   thresholdEnabled — включает скрытую автозамену наценки по порогу (по умолчанию выключена:
+   наценка всегда остаётся той, что явно задал пользователь).
+   categoryRules — пользовательские категории ([] = категории выключены). */
+const DEFAULT_RULES = { markup: MARKUP_DEFAULT, markupAlt: MARKUP_ALT, thresholdCents: THRESHOLD_CENTS, vat: VAT_RATE, thresholdEnabled: false, categoryRules: [] };
 
 /* ---------- Деньги в копейках (целые), округление «половина вверх» ---------- */
 function round2(n) { return Math.round((n + Number.EPSILON) * 100) / 100; }
@@ -174,36 +177,49 @@ function wordsToInt(words) {
   return seen ? total + cur : null;
 }
 
-/* ---------- Категории ---------- */
-function detectCategory(name) {
+/* ---------- Категории (опционально; пользовательские данные, не ядро) ----------
+   categoryRules — массив { category, keywords }, задаётся в настройках UI.
+   Без правил — нет категорий (null), а не фиктивное «Прочее». */
+function detectCategory(name, categoryRules) {
   const s = String(name || '').toLowerCase().replace(/ё/g, 'е');
-  if (!s.trim()) return 12;
-  if (/дроссел/.test(s)) return 6;                                         // раньше «клапанов»
-  if (/шумоглуш|глушител/.test(s)) return 5;
-  if (/воздуховод|(^|\s)труб[аы](\s|$)|спиральн/.test(s)) {
-    if (/прямоуг/.test(s) || (/\d\s*[xх×*]\s*\d/.test(s) && !/кругл|ø/.test(s))) return 1;
-    if (/кругл|ø|ф\s*\d|d\s*=\s*\d|диаметр|спиральн/.test(s)) return 0;
+  if (!categoryRules || !categoryRules.length) return null;
+  if (!s.trim()) return null;
+  for (let i = 0; i < categoryRules.length; i++) {
+    const rule = categoryRules[i];
+    if (!rule || rule.category == null) continue;
+    const kws = rule.keywords || [];
+    const hit = kws.some(function (k) {
+      const kk = String(k || '').toLowerCase();
+      return kk && s.indexOf(kk) >= 0;
+    });
+    if (hit) return rule.category;
   }
-  if (/отвод/.test(s)) return 2;
-  if (/переход/.test(s)) return 3;
-  if (/тройник/.test(s)) return 4;
-  if (/клапан|кву|квк/.test(s)) return 7;
-  if (/решетк|решетчат/.test(s)) return 8;
-  if (/диффузор|дифузор|анемостат/.test(s)) return 9;
-  if (/рулон|изолон|пенофол/.test(s)) return 11;
-  if (/изоляц|изолир|каучук|k-?flex|к-флекс|энергофлекс|трубк/.test(s) &&
-      /труб|трубк|(^|\s)st(\s|$)|эко|air/.test(s)) return 10;
-  return 12;
+  return null;
 }
+/* Сортировка корректно работает и без категорий (null) */
 
 /* ---------- Сортировка по типоразмеру ---------- */
 function sizeKey(name) {
   const s = String(name || '').toLowerCase().replace(/,/g, '.');
   return (s.match(/\d+(?:\.\d+)?/g) || []).map(Number);
 }
-function compareItems(a, b) {
+function compareItems(a, b, categoryRules) {
   if (!!a.last !== !!b.last) return a.last ? 1 : -1;
-  if (a.category !== b.category) return a.category - b.category;
+  // Сортировка по категории: порядок — по правилам категорий (categoryRules).
+  // category — либо индекс (число), либо название (строка) или null (без категории).
+  const orderIdx = (cat) => {
+    if (cat == null) return null;
+    if (categoryRules && categoryRules.length) {
+      const i = categoryRules.findIndex(r => r && r.category === cat);
+      if (i >= 0) return i;
+    }
+    return typeof cat === 'number' ? cat : null;
+  };
+  const ca = orderIdx(a.category), cb = orderIdx(b.category);
+  // Без категории — в начале; категории — по порядку в правилах.
+  if (ca == null && cb != null) return -1;
+  if (cb == null && ca != null) return 1;
+  if (ca != null && cb != null && ca !== cb) return ca - cb;
   const ka = sizeKey(a.name), kb = sizeKey(b.name);
   if (!ka.length && !kb.length) return a.name.localeCompare(b.name, 'ru', { numeric: true });
   if (!ka.length) return 1;
@@ -214,17 +230,39 @@ function compareItems(a, b) {
   return a.name.localeCompare(b.name, 'ru', { numeric: true });
 }
 
-/* ---------- «Компания Приоритет» ---------- */
+/* ---------- «Своя компания» (приоритетный поставщик, без наценки) ----------
+   Профиль компании — пользовательские данные (название + ИНН), не константы.
+   При вызове без аргумента myCompany — откат к разумному значению по умолчанию (сохраняет
+   старое поведение), чтобы ядро оставалось универсальным. */
+const DEFAULT_MY_COMPANY = { name: 'Компания Приоритет', inn: '7810483172' };
 function normName(s) {
   return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[«»"'()\s.,\-]+/g, ' ').trim();
 }
-function isPriority(supplier) {
+function isPriority(supplier, myCompany) {
   const raw = String(supplier || '');
-  if (/7810483172/.test(raw)) return true;                       // ИНН «Компании Приоритет»
+  const company = (myCompany && (myCompany.inn || myCompany.name)) ? myCompany : null;
+  const base = company || DEFAULT_MY_COMPANY;
+  // 1) по ИНН — точное совпадение (10–12 цифр)
+  if (base.inn) {
+    const inn = String(base.inn).replace(/[^\d]/g, '');
+    if (inn && /\d/.test(raw)) {
+      const m = String(raw).match(/\d{10,12}/);
+      if (m && m[0] === inn) return true;
+    }
+  }
+  // 2) по нормализованному названию
   const n = normName(raw);
-  if (/(^|\s)компания приоритет(\s|$)/.test(n)) return true;
-  const core = n.replace(/^(ооо|оао|зао|пао|ип)\s+/, '').replace(/^компания\s+/, '');
-  return core === 'приоритет';
+  if (base.name && n) {
+    const cn = normName(base.name);
+    if (cn && (n === cn || n.indexOf(cn) === 0 || n.indexOf(' ' + cn) >= 0)) return true;
+  }
+  // откат без явного профиля — старое поведение по названию «Приоритет»
+  if (!company) {
+    if (/(^|\s)компания приоритет(\s|$)/.test(n)) return true;
+    const core = n.replace(/^(ооо|оао|зао|пао|ип)\s+/, '').replace(/^компания\s+/, '');
+    if (core === 'приоритет') return true;
+  }
+  return false;
 }
 
 /* ---------- Расчёт КП ---------- */
@@ -245,7 +283,7 @@ function calculate(model, rules) {
         name, qty: Number(r.qty), unit: String(r.unit || '').trim(),
         baseCents: priceKindToBase(r.price, r.priceKind, R.vat),
 
-        category: (r.category === '' || r.category == null) ? detectCategory(name) : Number(r.category),
+        category: (r.category === '' || r.category == null) ? detectCategory(name, R.categoryRules) : (typeof r.category === 'number' ? r.category : String(r.category)),
       });
     });
   });
@@ -255,7 +293,7 @@ function calculate(model, rules) {
     items.push({
       origin: 'delivery', supplier: '', priority: false, fixed: true, last: true,
       name: String(dl.name || 'Доставка'), qty: 1, unit: 'усл.',
-      baseCents: toCents(dl.cost), category: CATEGORIES.length - 1,
+      baseCents: toCents(dl.cost), category: (R.categoryRules && R.categoryRules.length) ? R.categoryRules.length : null,
     });
   }
 
@@ -278,7 +316,9 @@ function calculate(model, rules) {
   const totalBase = totalOf(sBase);
 
   // Шаг 2: порог, пересчёт один раз — глобальная наценка-замена для всех не-приоритетных
-  const useAlt = totalBase < R.thresholdCents;
+  // Примерно по умолчанию выключен: наценка остаётся явно заданной пользователем.
+  const thresholdEnabled = !!R.thresholdEnabled;
+  const useAlt = thresholdEnabled && totalBase < R.thresholdCents;
   const pct = useAlt ? R.markupAlt : R.markup;
   const prices = useAlt ? items.map(it => priceAt(R.markupAlt, it)) : pBase;
   const sums = useAlt ? sumAt(prices) : sBase;
@@ -301,7 +341,7 @@ function calculate(model, rules) {
     g.finalCents += it.sumCents;
   });
 
-  items.sort(compareItems);
+  items.sort(function (a, b) { return compareItems(a, b, R.categoryRules); });
   items.forEach((it, i) => { it.no = i + 1; });
 
   // Повторы одной позиции в разных счетах (наименование + кол-во + цена).
@@ -735,6 +775,7 @@ function extractJson(text) {
     compareItems,
     normName,
     isPriority,
+    DEFAULT_MY_COMPANY,
     calculate,
     SEP_GROUP,
     SEP_HARD,
